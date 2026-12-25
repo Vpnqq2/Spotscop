@@ -24,6 +24,17 @@ jobs:
           sudo snap install blender --classic
           blender --version
 
+      - name: Install system rendering libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libegl1 \
+            libgl1 \
+            libxrender1 \
+            libxext6 \
+            libxi6 \
+            libxfixes3
+
       - name: Install NumPy for Blender
         run: |
           blender -b --python-expr "
@@ -31,19 +42,23 @@ jobs:
           ensurepip.bootstrap()
           import subprocess, sys
           subprocess.check_call([
-              sys.executable, '-m', 'pip',
-              'install', '--upgrade', 'numpy'
+              sys.executable,
+              '-m',
+              'pip',
+              'install',
+              '--upgrade',
+              'numpy'
           ])
           "
 
-      - name: Verify Blender and NumPy
+      - name: Verify Blender dependencies
         run: |
           blender -b --python-expr "
-          import sys
+          import bpy
           import numpy
-          print('Blender Python:', sys.version)
-          print('NumPy version:', numpy.__version__)
-          print('NumPy installation successful')
+          print('Blender:', bpy.app.version_string)
+          print('NumPy:', numpy.__version__)
+          print('Dependencies OK')
           "
 
       - name: Build models
@@ -54,33 +69,27 @@ jobs:
 
       - name: Verify generated files
         run: |
-          echo "Checking generated files..."
+          set -e
 
-          test -f preview.png
-          test -f world.png
+          test -f app/src/main/assets/Models/capybara.glb
+          test -f capybara_preview.png
+          test -f capybara_front.png
+          test -f capybara_side.png
+          test -f capybara_back.png
+          test -f capybara_three_quarter.png
 
-          find app/src/main/assets/Models \
-            -maxdepth 1 \
-            -type f \
-            -name "*.glb"
+          echo "All files generated successfully."
 
-          if ! find app/src/main/assets/Models \
-            -maxdepth 1 \
-            -type f \
-            -name "*.glb" | grep -q .; then
-            echo "ERROR: No GLB models were generated"
-            exit 1
-          fi
-
-          echo "All generated files verified."
-
-      - name: Upload models
+      - name: Upload models and previews
         uses: actions/upload-artifact@v4
         with:
           name: capybara-3d-models
           path: |
-            preview.png
-            world.png
             app/src/main/assets/Models/*.glb
+            capybara_preview.png
+            capybara_front.png
+            capybara_side.png
+            capybara_back.png
+            capybara_three_quarter.png
           if-no-files-found: error
           retention-days: 14
