@@ -1,22 +1,48 @@
-name: Build 3D characters
+name: Rig and Animate Capybara GLB
+
 on:
   workflow_dispatch:
   push:
-    paths: [make_characters.py, .github/workflows/blender.yml]
+    branches: [main, master]
+    paths:
+      - "sample.glb"
+      - "scripts/animate_character.py"
+      - ".github/workflows/animate-character.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: capybara-rig-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  blender:
-    runs-on: ubuntu-24.04
+  rig-and-animate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Blender 4.2
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Blender
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxrender1 libxi6 libxkbcommon0 libsm6 libxxf86vm1 libxfixes3 libgl1
-          wget -q https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz
-          tar -xf blender-4.2.3-linux-x64.tar.xz
-      - name: Generate models
-        run: ./blender-4.2.3-linux-x64/blender -b --python-exit-code 1 -P make_characters.py
-      - uses: actions/upload-artifact@v4
+          sudo apt-get install -y blender
+
+      - name: Check input file
+        run: |
+          test -f sample.glb
+          blender --version
+
+      - name: Rig and animate character
+        run: |
+          mkdir -p output
+          blender -b --python-exit-code 1 --python scripts/animate_character.py
+
+      - name: Upload animated GLB
+        uses: actions/upload-artifact@v4
         with:
-          name: characters
-          path: output/
+          name: capybara-animated-glb
+          path: output/capybara_animated.glb
+          if-no-files-found: error
+          retention-days: 14
