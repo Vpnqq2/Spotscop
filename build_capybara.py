@@ -205,6 +205,53 @@ for s in (-1, 1):
              .017, WHITE, 8)
     letter_c('shoe_c', (x + s * .195, -.02, .20), .055, .019, WHITE, plane=s)
 
+# ---------- skeleton ----------
+from mathutils import Quaternion
+arm_data = bpy.data.armatures.new('rig')
+rig = bpy.data.objects.new('Rig', arm_data)
+bpy.context.collection.objects.link(rig)
+bpy.context.view_layer.objects.active = rig
+bpy.ops.object.mode_set(mode='EDIT')
+def bone(name, head, tail, parent=None):
+    b = arm_data.edit_bones.new(name)
+    b.head, b.tail = head, tail
+    if parent:
+        b.parent = arm_data.edit_bones[parent]
+bone('hips', (0, 0, 1.05), (0, 0, 1.25))
+bone('chest', (0, 0, 1.25), (0, 0, 2.15), 'hips')
+bone('head', (0, 0, 2.20), (0, 0, 3.00), 'chest')
+for s, k in ((-1, 'L'), (1, 'R')):
+    bone('arm' + k, (s * .36, 0, 2.00), (s * .59, 0, 1.63), 'chest')
+    bone('fore' + k, (s * .59, 0, 1.63), (s * .65, -.02, 1.15), 'arm' + k)
+    bone('thigh' + k, (s * .20, 0, 1.05), (s * .30, 0, .72), 'hips')
+    bone('shin' + k, (s * .30, 0, .72), (s * .33, 0, .32), 'thigh' + k)
+    bone('foot' + k, (s * .33, 0, .32), (s * .34, -.28, .12), 'shin' + k)
+bpy.ops.object.mode_set(mode='OBJECT')
+
+# ---------- skin weights ----------
+HEAD = {'head', 'muzzle', 'nostril', 'eye', 'glint', 'brow', 'ear', 'ear_in', 'mouth', 'smile', 'tuft'}
+FORE = {'cuff', 'wrist', 'hand', 'finger', 'thumb'}
+SHIN = {'leg_cuff', 'ankle'}
+FOOT = {'sole', 'sole_line', 'shoe', 'toe', 'collar_shoe', 'lace', 'shoe_c'}
+
+def weigh(ob, i, b, w):
+    g = ob.vertex_groups.get(b) or ob.vertex_groups.new(name=b)
+    g.add([i], w, 'REPLACE')
+
+for ob in PARTS:
+    n = ob.name.split('.')[0]
+    k = 'L' if sum(v.co.x for v in ob.data.vertices) < 0 else 'R'
+    for v in ob.data.vertices:
+        if n in ('arm', 'leg', 'stripe'):
+            up, low, joint = ('arm', 'fore', 1.63) if n == 'arm' else ('thigh', 'shin', .72)
+            t = min(max((v.co.z - joint) / .20 + .5, 0), 1)
+            weigh(ob, v.index, up + k, t)
+            weigh(ob, v.index, low + k, 1 - t)
+        else:
+            b = ('head' if n in HEAD else 'fore' + k if n in FORE else 'shin' + k if n in SHIN
+                 else 'foot' + k if n in FOOT else 'hips' if n == 'waist' else 'chest')
+            weigh(ob, v.index, b, 1.0)
+
 # ---------- join and export ----------
 bpy.ops.object.select_all(action='DESELECT')
 for o in PARTS:
@@ -215,8 +262,94 @@ hero = bpy.context.object
 hero.name = 'Capybara'
 hero.data.calc_loop_triangles()
 print('Triangles:', len(hero.data.loop_triangles))
+hero.parent = rig
+hero.modifiers.new('rig', 'ARMATURE').object = rig
+
+# ---------- animations ----------
+# pose = {bone: (x, y, z) degrees in world axes, 'move': (x, y, z)}
+# x: negative swings a limb forward, positive backward
+def apply_pose(pose, frame):
+    for pb in rig.pose.bones:
+        rest = pb.bone.matrix_local.to_quaternion()
+        rx, ry, rz = (math.radians(a) for a in pose.get(pb.name, (0, 0, 0)))
+        q = (Quaternion((0, 0, 1), rz) @ Quaternion((0, 1, 0), ry) @ Quaternion((1, 0, 0), rx))
+        pb.rotation_quaternion = rest.inverted() @ q @ rest
+        pb.keyframe_insert('rotation_quaternion', frame=frame)
+        if pb.name == 'hips':
+            pb.location = rest.inverted() @ Vector(pose.get('move', (0, 0, 0)))
+            pb.keyframe_insert('location', frame=frame)
+
+def gait(swing, knee, elbow, lean, bob):
+    def side(a, b, sw):  # a = front leg, b = back leg
+        return {'thigh' + a: (-sw, 0, 0), 'shin' + a: (knee * .25, 0, 0),
+                'thigh' + b: (sw * .8, 0, 0), 'shin' + b: (knee * .7, 0, 0),
+                'arm' + a: (sw * .8, 0, 0), 'fore' + a: (-elbow, 0, 0),
+                'arm' + b: (-sw * .8, 0, 0), 'fore' + b: (-elbow, 0, 0),
+                'chest': (lean, 0, 0), 'head': (-lean * .6, 0, 0), 'move': (0, 0, -bob)}
+    def passing(stand, lift):
+        return {'shin' + lift: (knee, 0, 0), 'thigh' + lift: (-swing * .3, 0, 0),
+                'fore' + stand: (-elbow, 0, 0), 'fore' + lift: (-elbow, 0, 0),
+                'chest': (lean, 0, 0), 'head': (-lean * .6, 0, 0), 'move': (0, 0, bob)}
+    return [side('L', 'R', swing), passing('L', 'R'), side('R', 'L', swing), passing('R', 'L')]
+
+def timed(poses, step):
+    return [(1 + i * step, p) for i, p in enumerate(poses + poses[:1])]
+
+crouch = {'move': (0, 0, -.22), 'chest': (18, 0, 0), 'head': (-10, 0, 0)}
+for k in 'LR':
+    crouch.update({'thigh' + k: (-40, 0, 0), 'shin' + k: (75, 0, 0), 'foot' + k: (-35, 0, 0),
+                   'arm' + k: (35, 0, 0)})
+air = {'move': (0, 0, .75), 'chest': (6, 0, 0)}
+for s, k in ((-1, 'L'), (1, 'R')):
+    air.update({'thigh' + k: (-30, 0, 0), 'shin' + k: (55, 0, 0),
+                'arm' + k: (-70, -s * 30, 0), 'fore' + k: (-25, 0, 0)})
+
+def wave(z):
+    return {'armR': (0, -100, 0), 'foreR': (0, -z, 0), 'head': (0, 8, 0)}
+
+ANIMS = {
+    'Idle': [(1, {}), (30, {'move': (0, 0, -.025), 'chest': (3, 0, 0), 'head': (-3, 0, 0),
+                           'armL': (0, 4, 0), 'armR': (0, -4, 0)}), (60, {})],
+    'Walk': timed(gait(25, 35, 15, 4, .025), 8),
+    'Run': timed(gait(48, 90, 75, 16, .08), 5),
+    'Jump': [(1, {}), (7, crouch), (15, air), (20, air), (27, crouch), (33, {})],
+    'Wave': [(1, {}), (10, wave(20)), (17, wave(60)), (24, wave(20)), (31, wave(60)), (42, {})],
+}
+
+sc = bpy.context.scene
+sc.render.fps = 30
+rig.animation_data_create()
+tracks = []
+for name, keys in ANIMS.items():
+    act = bpy.data.actions.new(name)
+    rig.animation_data.action = act
+    for frame, pose in keys:
+        apply_pose(pose, frame)
+    rig.animation_data.action = None
+    track = rig.animation_data.nla_tracks.new()
+    track.name = name
+    track.strips.new(name, 1, act)
+    track.mute = True
+    tracks.append(track)
+
+def show(name=None):
+    for t in tracks:
+        t.mute = t.name != name
+    if name is None:
+        for pb in rig.pose.bones:
+            pb.location = (0, 0, 0)
+            pb.rotation_quaternion = (1, 0, 0, 0)
+
+for t in tracks:
+    t.mute = False
+for pb in rig.pose.bones:
+    pb.location = (0, 0, 0)
+    pb.rotation_quaternion = (1, 0, 0, 0)
+rig.select_set(True)
 bpy.ops.export_scene.gltf(filepath=os.path.join(OUT, 'capybara.glb'),
-                          export_format='GLB', use_selection=True)
+                          export_format='GLB', use_selection=True,
+                          export_animations=True, export_animation_mode='NLA_TRACKS')
+show()
 
 # ---------- previews ----------
 sc = bpy.context.scene
@@ -247,5 +380,13 @@ for name, loc in (('front', (0, -8, 1.72)), ('side', (8, 0, 1.72)),
     cam.location = loc
     cam.rotation_euler = (Vector((0, 0, 1.72)) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
     sc.render.filepath = os.path.abspath(f'previews/{name}.png')
+    bpy.ops.render.render(write_still=True)
+cam.data.ortho_scale = 4.4
+cam.location = (6, -6, 2.2)
+cam.rotation_euler = (Vector((0, 0, 1.9)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
+for name, frame in (('Walk', 1), ('Run', 1), ('Jump', 17), ('Wave', 17)):
+    show(name)
+    sc.frame_set(frame)
+    sc.render.filepath = os.path.abspath(f'previews/anim_{name}.png')
     bpy.ops.render.render(write_still=True)
 print('DONE')
