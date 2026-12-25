@@ -8,9 +8,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo snap install blender --classic
       - run: blender -b --python-exit-code 1 -P build_capybara.py
+      - run: blender -b --python-exit-code 1 -P build_world.py
       - uses: actions/upload-artifact@v4
         with:
           name: capybara
           path: |
             app/src/main/assets/Models/capybara.glb
+            app/src/main/assets/Models/world.glb
             previews/*.png
