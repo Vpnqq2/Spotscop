@@ -23,8 +23,8 @@ def mat(name, h, rough=0.8, metal=0.0):
     m.diffuse_color = col
     return m
 
-FUR = mat('fur', 0xD27A2C)
-MUZ = mat('muzzle', 0x99684A)
+FUR = mat('fur', 0xE8861F)
+MUZ = mat('muzzle', 0xA06C50)
 PAW = mat('paw', 0x80502F)
 DARK = mat('dark', 0x3A2014, 0.6)
 EYE = mat('eye', 0x1A0C06, 0.08)
@@ -80,7 +80,9 @@ def blob(name, c, s, m, e=1.0, seg=28, rows=18):
     return skin(name, loops, m)
 
 def loft(name, rings, m, e=1.0, seg=40):
-    """rings: (z, half_width, half_depth)"""
+    """rings: (z, half_width, half_depth), smoothed with a spline"""
+    path = spline([(rx, ry, z) for z, rx, ry in rings], [0] * len(rings), 6)
+    rings = [(q.z, q.x, q.y) for q, _ in path]
     return skin(name, [[(rx * pw(math.cos(a), e), ry * pw(math.sin(a), e), z)
                         for a in (2 * math.pi * j / seg for j in range(seg))]
                        for z, rx, ry in rings], m)
@@ -123,13 +125,14 @@ def letter_c(name, c, radius, thick, m, plane='XZ'):
     tube(name, pts, thick, m, 8)
 
 # ---------- head ----------
-loft('head', [(2.42, .20, .20), (2.50, .45, .38), (2.65, .58, .45), (2.82, .52, .44),
-              (3.00, .44, .40), (3.14, .35, .32), (3.23, .12, .12)], FUR)
+loft('head', [(2.40, .14, .14), (2.46, .39, .34), (2.57, .545, .43), (2.68, .57, .45),
+              (2.82, .525, .445), (2.98, .455, .41), (3.12, .37, .34), (3.21, .23, .21),
+              (3.25, .06, .06)], FUR)
 blob('muzzle', (0, -.38, 2.72), (.235, .24, .27), MUZ, 0.85)
 for s in (-1, 1):
     blob('nostril', (s * .095, -.595, 2.83), (.045, .02, .028), DARK)
-    blob('eye', (s * .34, -.315, 2.92), (.095, .07, .11), EYE)
-    blob('glint', (s * .34 + .025, -.385, 2.955), (.024, .012, .026), WHITE)
+    blob('eye', (s * .34, -.32, 2.92), (.11, .08, .13), EYE)
+    blob('glint', (s * .34 + .03, -.398, 2.965), (.03, .014, .032), WHITE)
     tube('brow', [(s * .27, -.34, 3.07), (s * .34, -.34, 3.095), (s * .40, -.30, 3.07)], .012, PAW)
     blob('ear', (s * .48, -.02, 3.13), (.15, .09, .16), PAW)
     blob('ear_in', (s * .48, -.09, 3.135), (.10, .035, .11), PINK)
@@ -221,10 +224,10 @@ try: world.use_nodes = True
 except Exception: pass
 bg = world.node_tree.nodes['Background']
 bg.inputs['Color'].default_value = (0.8, 0.82, 0.85, 1)
-bg.inputs['Strength'].default_value = 0.65
+bg.inputs['Strength'].default_value = 0.8
 sc.world = world
 sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN'))
-sun.data.energy = 1.6
+sun.data.energy = 2.0
 sun.data.angle = 0.5
 sun.rotation_euler = (math.radians(50), 0, math.radians(-30))
 sc.collection.objects.link(sun)
