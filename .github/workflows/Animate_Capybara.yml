@@ -25,18 +25,29 @@ jobs:
 
       - name: Verify Files
         run: |
-          echo "Repository files:"
+          echo "Repository contents:"
           find . -maxdepth 3 -type f | sort
 
-          test -f sample.glb
-          test -f prepare_for_mixamo.py
+          test -s sample.glb
+          test -s prepare_for_mixamo.py
 
-      - name: Install Blender
+      - name: Install Blender and NumPy
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender
+          sudo apt-get install -y blender python3-numpy
 
           blender --version
+          python3 -c "import numpy; print('System NumPy:', numpy.__version__)"
+
+      - name: Verify NumPy Inside Blender
+        run: |
+          blender -b --python-exit-code 1 --python-expr "
+          import sys
+          print('Python version:', sys.version)
+          print('Python paths:', sys.path)
+          import numpy
+          print('Blender NumPy:', numpy.__version__)
+          "
 
       - name: Convert GLB to FBX
         run: |
@@ -49,6 +60,11 @@ jobs:
           test -s sample_mixamo.fbx
 
           mv sample_mixamo.fbx output/sample_mixamo.fbx
+
+      - name: Verify FBX
+        run: |
+          test -s output/sample_mixamo.fbx
+          ls -lh output/sample_mixamo.fbx
 
       - name: Upload FBX Artifact
         uses: actions/upload-artifact@v4
