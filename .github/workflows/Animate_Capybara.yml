@@ -29,34 +29,26 @@ jobs:
 
       - name: Verify Project Files
         run: |
-          echo "Checking repository files..."
-
-          echo "Current directory:"
           pwd
+          find . -maxdepth 3 -type f | sort
 
-          echo "Repository contents:"
-          find . -maxdepth 4 -type f | sort
+          test -f sample.glb
+          test -f animate_character.py
 
-          test -f sample.glb || {
-            echo "ERROR: sample.glb not found!"
-            exit 1
-          }
-
-          test -f animate_character.py || {
-            echo "ERROR: animate_character.py not found!"
-            exit 1
-          }
-
-          echo "All required files found!"
-
-      - name: Install Blender
+      - name: Install Blender and NumPy
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender
+          sudo apt-get install -y blender python3-numpy
 
           blender --version
+          python3 -c "import numpy; print('System NumPy:', numpy.__version__)"
 
-      - name: Prepare Output Directory
+      - name: Check NumPy in Blender
+        run: |
+          blender -b --python-exit-code 1 --python-expr \
+            "import numpy; print('Blender NumPy:', numpy.__version__)"
+
+      - name: Prepare Output
         run: |
           mkdir -p output
 
@@ -67,14 +59,7 @@ jobs:
 
       - name: Verify Generated GLB
         run: |
-          if [ ! -s output/capybara_animated.glb ]; then
-            echo "ERROR: Animated GLB was not generated!"
-            echo "Output directory contents:"
-            ls -lah output/
-            exit 1
-          fi
-
-          echo "GLB generated successfully:"
+          test -s output/capybara_animated.glb
           ls -lh output/capybara_animated.glb
 
       - name: Upload Animated Character
