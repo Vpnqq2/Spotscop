@@ -3,38 +3,44 @@ import math
 import os
 from mathutils import Vector
 
-# Premium stylized Capybara character generator
-# Facing direction: -Y. Feet rest on Z=0.
+# ==========================================
+# PREMIUM STYLIZED CAPYBARA MODEL
+# Blender 5.x compatible
+# CPU rendering for GitHub Actions
+# ==========================================
+
 OUT = 'app/src/main/assets/Models'
 os.makedirs(OUT, exist_ok=True)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-# ---------- MATERIALS ----------
+# ==========================================
+# MATERIALS
+# ==========================================
 
 def fur_material(name, dark_hex, light_hex, roughness=0.88):
     m = bpy.data.materials.new(name)
+
     m.diffuse_color = tuple(
-        ((dark_hex >> s) & 255) / 255 for s in (16, 8, 0)
+        ((dark_hex >> s) & 255) / 255
+        for s in (16, 8, 0)
     ) + (1,)
 
-    n = m.node_tree.nodes
-    l = m.node_tree.links
-    p = n.get('Principled BSDF')
-
+    p = m.node_tree.nodes.get('Principled BSDF')
     p.inputs['Roughness'].default_value = roughness
 
-    noise = n.new('ShaderNodeTexNoise')
+    noise = m.node_tree.nodes.new('ShaderNodeTexNoise')
     noise.inputs['Scale'].default_value = 34
     noise.inputs['Detail'].default_value = 3.2
     noise.inputs['Roughness'].default_value = 0.72
 
-    ramp = n.new('ShaderNodeValToRGB')
+    ramp = m.node_tree.nodes.new('ShaderNodeValToRGB')
 
     def rgba(h):
         return tuple(
-            ((h >> s) & 255) / 255 for s in (16, 8, 0)
+            ((h >> s) & 255) / 255
+            for s in (16, 8, 0)
         ) + (1,)
 
     ramp.color_ramp.elements[0].position = 0.22
@@ -43,14 +49,16 @@ def fur_material(name, dark_hex, light_hex, roughness=0.88):
     ramp.color_ramp.elements[1].position = 0.78
     ramp.color_ramp.elements[1].color = rgba(light_hex)
 
-    bump = n.new('ShaderNodeBump')
+    bump = m.node_tree.nodes.new('ShaderNodeBump')
     bump.inputs['Strength'].default_value = 0.16
     bump.inputs['Distance'].default_value = 0.035
 
-    l.new(noise.outputs['Fac'], ramp.inputs['Fac'])
-    l.new(ramp.outputs['Color'], p.inputs['Base Color'])
-    l.new(noise.outputs['Fac'], bump.inputs['Height'])
-    l.new(bump.outputs['Normal'], p.inputs['Normal'])
+    links = m.node_tree.links
+
+    links.new(noise.outputs['Fac'], ramp.inputs['Fac'])
+    links.new(ramp.outputs['Color'], p.inputs['Base Color'])
+    links.new(noise.outputs['Fac'], bump.inputs['Height'])
+    links.new(bump.outputs['Normal'], p.inputs['Normal'])
 
     return m
 
@@ -116,15 +124,11 @@ MOUTH = simple_mat(
 )
 
 
-# ---------- MESH CONSTRUCTION ----------
+# ==========================================
+# ORGANIC MESH CONSTRUCTION
+# ==========================================
 
 def loft(name, rings, material, sides=32, axis='Y', smooth=True):
-    """
-    Create a smooth organic loft.
-    Each ring:
-    (axis_position, radius_x, radius_z, center_x, center_z)
-    """
-
     verts = []
     faces = []
 
@@ -231,7 +235,9 @@ def curve_obj(name, points, bevel, material):
     return o
 
 
-# ---------- CHARACTER BODY ----------
+# ==========================================
+# BODY
+# ==========================================
 
 body = loft(
     'Body | pear-shaped torso',
@@ -249,7 +255,10 @@ body = loft(
 )
 
 
-# Neck
+# ==========================================
+# NECK
+# ==========================================
+
 neck = loft(
     'Neck | sloping chest',
     [
@@ -263,7 +272,10 @@ neck = loft(
 )
 
 
-# Head
+# ==========================================
+# HEAD
+# ==========================================
+
 head = loft(
     'Head | sculpted capybara profile',
     [
@@ -279,7 +291,10 @@ head = loft(
 )
 
 
-# Muzzle
+# ==========================================
+# MUZZLE AND JAW
+# ==========================================
+
 muzzle = loft(
     'Muzzle | broad rounded snout',
     [
@@ -293,8 +308,6 @@ muzzle = loft(
     40
 )
 
-
-# Lower jaw
 jaw = loft(
     'Lower jaw',
     [
@@ -308,16 +321,17 @@ jaw = loft(
 )
 
 
-# Nose
-nose = ellipsoid(
+# ==========================================
+# NOSE AND NOSTRILS
+# ==========================================
+
+ellipsoid(
     'Nose | soft broad nose',
     (0, -1.665, 1.445),
     (0.145, 0.075, 0.105),
     NOSE
 )
 
-
-# Nostrils
 for s in (-1, 1):
     ellipsoid(
         'Nostril ' + str(s),
@@ -329,8 +343,12 @@ for s in (-1, 1):
     )
 
 
-# Eyes
+# ==========================================
+# EYES
+# ==========================================
+
 for s, side in ((-1, 'L'), (1, 'R')):
+
     ellipsoid(
         'Eye socket ' + side,
         (s * 0.315, -1.015, 1.685),
@@ -357,8 +375,12 @@ for s, side in ((-1, 'L'), (1, 'R')):
     )
 
 
-# Ears
+# ==========================================
+# EARS
+# ==========================================
+
 for s, side in ((-1, 'L'), (1, 'R')):
+
     ear = ellipsoid(
         'Ear ' + side,
         (s * 0.285, -0.79, 1.965),
@@ -378,11 +400,14 @@ for s, side in ((-1, 'L'), (1, 'R')):
     inner.rotation_euler[1] = s * 0.18
 
 
-# ---------- LEGS ----------
+# ==========================================
+# LEGS AND PAWS
+# ==========================================
 
 legs = []
 
 for x, side in ((-0.34, 'L'), (0.34, 'R')):
+
     for y, part in ((-0.27, 'Front'), (0.39, 'Back')):
 
         leg = loft(
@@ -409,7 +434,10 @@ for x, side in ((-0.34, 'L'), (0.34, 'R')):
         legs.extend([leg, paw])
 
 
-# Tail
+# ==========================================
+# TAIL
+# ==========================================
+
 ellipsoid(
     'Tiny tail',
     (0, 0.675, 0.96),
@@ -420,7 +448,10 @@ ellipsoid(
 )
 
 
-# Mouth
+# ==========================================
+# MOUTH
+# ==========================================
+
 curve_obj(
     'Mouth line',
     [
@@ -433,12 +464,16 @@ curve_obj(
 )
 
 
-# Fur tufts
+# ==========================================
+# FUR TUFTS
+# ==========================================
+
 for i, (x, y, z, sz) in enumerate([
     (-0.12, -0.78, 1.985, 0.045),
     (0, -0.72, 2.005, 0.05),
     (0.12, -0.78, 1.985, 0.045)
 ]):
+
     ellipsoid(
         'Crown fur tuft ' + str(i),
         (x, y, z),
@@ -449,7 +484,9 @@ for i, (x, y, z, sz) in enumerate([
     )
 
 
-# ---------- EXPORT GLB ----------
+# ==========================================
+# EXPORT GLB
+# ==========================================
 
 character = [
     o for o in bpy.context.scene.objects
@@ -463,52 +500,53 @@ for o in character:
 
 bpy.context.view_layer.objects.active = head
 
+glb_path = os.path.join(OUT, 'capybara.glb')
+
 bpy.ops.export_scene.gltf(
-    filepath=os.path.join(OUT, 'capybara.glb'),
+    filepath=glb_path,
     export_format='GLB',
     use_selection=True,
     export_apply=True
 )
 
-print('Capybara GLB exported successfully.')
+print('GLB exported:', glb_path)
 
 
-# ---------- RENDER SETUP ----------
+# ==========================================
+# RENDER SETTINGS - CPU ONLY
+# ==========================================
 
 sc = bpy.context.scene
 
-# Blender engine compatibility
-available_engines = {
-    item.identifier
-    for item in bpy.types.RenderSettings.bl_rna.properties[
-        'engine'
-    ].enum_items
-}
+# Use Cycles CPU instead of GPU / Vulkan
+sc.render.engine = 'CYCLES'
+sc.cycles.device = 'CPU'
+sc.cycles.samples = 24
 
-if 'BLENDER_EEVEE_NEXT' in available_engines:
-    sc.render.engine = 'BLENDER_EEVEE_NEXT'
+if hasattr(sc.cycles, 'use_denoising'):
+    sc.cycles.use_denoising = True
 
-elif 'BLENDER_EEVEE' in available_engines:
-    sc.render.engine = 'BLENDER_EEVEE'
+# Disable GPU device usage
+try:
+    prefs = bpy.context.preferences.addons.get('cycles')
 
-else:
-    sc.render.engine = 'CYCLES'
+    if prefs:
+        prefs.preferences.get_devices()
 
-print('Selected render engine:', sc.render.engine)
+        for device in prefs.preferences.devices:
+            device.use = False
 
+except Exception as e:
+    print('GPU disable notice:', e)
 
-# Render samples compatibility
-eevee_settings = getattr(sc, 'eevee', None)
-
-if eevee_settings is not None:
-    if hasattr(eevee_settings, 'taa_render_samples'):
-        eevee_settings.taa_render_samples = 64
-
-    elif hasattr(eevee_settings, 'taa_samples'):
-        eevee_settings.taa_samples = 64
+print('Render engine: Cycles')
+print('Render device: CPU')
 
 
-# Resolution
+# ==========================================
+# IMAGE SETTINGS
+# ==========================================
+
 sc.render.resolution_x = 900
 sc.render.resolution_y = 900
 sc.render.resolution_percentage = 100
@@ -519,10 +557,11 @@ sc.render.film_transparent = False
 sc.view_settings.view_transform = 'AgX'
 
 
-# ---------- WORLD ----------
+# ==========================================
+# WORLD
+# ==========================================
 
 world = bpy.data.worlds.new('Studio World')
-world.use_nodes = True
 
 world.node_tree.nodes['Background'].inputs[
     'Color'
@@ -535,7 +574,9 @@ world.node_tree.nodes['Background'].inputs[
 sc.world = world
 
 
-# ---------- GROUND ----------
+# ==========================================
+# GROUND
+# ==========================================
 
 bpy.ops.mesh.primitive_plane_add(
     size=200,
@@ -554,7 +595,9 @@ ground_mat = simple_mat(
 ground.data.materials.append(ground_mat)
 
 
-# ---------- LIGHTS ----------
+# ==========================================
+# LIGHTING
+# ==========================================
 
 for name, loc, power, size in [
     ('Key', (-4, -5, 6), 850, 4),
@@ -577,7 +620,9 @@ for name, loc, power, size in [
     ).to_track_quat('-Z', 'Y').to_euler()
 
 
-# ---------- CAMERA ----------
+# ==========================================
+# CAMERA
+# ==========================================
 
 camdata = bpy.data.cameras.new('Preview Camera')
 
@@ -600,7 +645,9 @@ camdata.lens = 55
 sc.camera = cam
 
 
-# ---------- MAIN PREVIEW ----------
+# ==========================================
+# MAIN PREVIEW
+# ==========================================
 
 sc.render.filepath = os.path.abspath(
     'capybara_preview.png'
@@ -608,17 +655,21 @@ sc.render.filepath = os.path.abspath(
 
 bpy.ops.render.render(write_still=True)
 
-print('Main preview rendered.')
+print('Main preview generated.')
 
 
-# ---------- CHARACTER TURNAROUND ----------
+# ==========================================
+# TURNAROUND IMAGES
+# ==========================================
 
-for name, loc in [
+views = [
     ('front', (0, -6, 1.2)),
     ('side', (6, 0, 1.2)),
     ('back', (0, 6, 1.2)),
     ('three_quarter', (4, -5, 2.2))
-]:
+]
+
+for name, loc in views:
 
     cam.location = loc
 
@@ -635,7 +686,10 @@ for name, loc in [
 
     bpy.ops.render.render(write_still=True)
 
-    print('Rendered view:', name)
+    print('Generated view:', name)
 
 
-print('ALL CAPYBARA MODELS AND PREVIEWS GENERATED SUCCESSFULLY.')
+print('===================================')
+print('CAPYBARA BUILD COMPLETED')
+print('GLB AND PREVIEWS GENERATED')
+print('===================================')
