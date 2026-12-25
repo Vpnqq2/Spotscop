@@ -20,5 +20,6 @@ jobs:
           name: models
           path: |
             preview.png
+            world.png
             app/src/main/assets/Models/*.glb
           if-no-files-found: error
