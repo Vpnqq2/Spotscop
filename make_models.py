@@ -131,3 +131,67 @@ sc.view_settings.view_transform = 'Raw'
 sc.render.resolution_x, sc.render.resolution_y = 800, 1000
 sc.render.filepath = os.path.abspath('preview.png')
 bpy.ops.render.render(write_still=True)
+
+# ---------- world ----------
+for o in list(sc.collection.objects):
+    if o not in (cam, sun): bpy.data.objects.remove(o)
+
+def box(loc, size, hexv, round_=.08):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
+    o = bpy.context.object
+    o.scale = size
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    o.data.materials.append(mat('c%06x' % hexv, hexv))
+    b = o.modifiers.new('b', 'BEVEL'); b.width, b.segments = round_, 3
+    bpy.ops.object.shade_smooth()
+    return o
+
+def puff(loc, r, hexv):
+    return ball(loc, (r, r, r), mat('c%06x' % hexv, hexv))
+
+def house(wall, roof):
+    p = [box((0, 0, 1.2), (2, 2.2, 2.4), wall, .15)]
+    bpy.ops.mesh.primitive_cone_add(vertices=4, radius1=1.75, depth=1.1, location=(0, 0, 2.95),
+                                    rotation=(0, 0, math.pi/4))
+    bpy.context.object.data.materials.append(mat('c%06x' % roof, roof))  # flat faces
+    p.append(bpy.context.object)
+    p.append(box((0, -1.11, .5), (.55, .08, 1.0), 0x8B4A2B))
+    for x in (-.55, .55):
+        p.append(box((x, -1.11, 1.65), (.55, .1, .6), 0xFFFFFF))
+        p.append(box((x, -1.15, 1.65), (.42, .08, .46), 0x7FD6FF, .03))
+    return p
+
+def tree():
+    p = [box((0, 0, .6), (.3, .3, 1.2), 0x9C5A2E, .12)]
+    return p + [puff(l, r, 0x3FBF52) for l, r in (((0, 0, 1.7), .75), ((.45, 0, 1.4), .5),
+                ((-.45, .1, 1.45), .5), ((.05, -.1, 2.25), .5))]
+
+def fence():
+    p = [box((x, 0, .4), (.18, .12, .8), 0xFFF4E0) for x in (-.75, -.25, .25, .75)]
+    return p + [box((0, .07, .5), (2, .06, .14), 0xE8D3B0, .02)]
+
+def road():  # 6 units long, tiles end to end
+    p = [box((0, 0, -.2), (5.2, 6, .4), 0xD99A5F, .03)]
+    for y in (-2, 0, 2):
+        p.append(box((0, y, .005), (5, .1, .02), 0xA86C3C, .005))
+    return p + [box((x, 0, .06), (.25, 6, .14), 0xFFF4E0) for x in (-2.72, 2.72)]
+
+def trap():
+    return [box((0, 0, .12), (1.1, .9, .24), 0x8B5A2B), box((0, .2, .34), (1, .1, .1), 0xD9DEE4, .04),
+            puff((0, -.12, .38), .17, 0xFF3B3B)]
+
+models = {'house_red': house(0xFF7B7B, 0xC93C5A), 'house_blue': house(0x66A8FF, 0x3B5BC4),
+          'house_yellow': house(0xFFD95A, 0xE8743B), 'tree': tree(), 'fence': fence(),
+          'road': road(), 'trap': trap()}
+for name, parts in models.items():
+    export(parts, name)
+
+# lay them out side by side for one preview picture
+for i, parts in enumerate(models.values()):
+    for o in parts:
+        o.location += Vector(((i % 3 - 1) * 6.5, -(i // 3) * 7, 0))
+cam.location = (9, -34, 20)
+cam.rotation_euler = (Vector((0, -7, 0)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
+sc.render.resolution_x, sc.render.resolution_y = 1200, 1000
+sc.render.filepath = os.path.abspath('world.png')
+bpy.ops.render.render(write_still=True)
