@@ -25,83 +25,55 @@ jobs:
           gradle-version: '8.13'
 
       - name: Extract ZIP Project
-        id: extract
         shell: bash
         run: |
           set -e
-
           mkdir -p "$GITHUB_WORKSPACE/extracted"
-
-          ZIP_FILE=$(find "$GITHUB_WORKSPACE" \
-            -maxdepth 2 \
-            -type f \
-            -iname "*.zip" \
-            -not -path "*/.git/*" \
-            | head -n 1)
-
+          ZIP_FILE=$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname "*.zip" -not -path "*/.git/*" | head -n 1)
           if [ -z "$ZIP_FILE" ]; then
             echo "ERROR: No ZIP project found in the repository."
             exit 1
           fi
-
           echo "ZIP found: $ZIP_FILE"
-
-          unzip -oq "$ZIP_FILE" \
-            -d "$GITHUB_WORKSPACE/extracted"
-
-          echo "Extracted project files:"
-          find "$GITHUB_WORKSPACE/extracted" \
-            -maxdepth 3 -type f | head -100
+          unzip -oq "$ZIP_FILE" -d "$GITHUB_WORKSPACE/extracted"
 
       - name: Locate Android Gradle Project
         id: loc
         shell: bash
         run: |
           set -e
-
-          ROOT="$GITHUB_WORKSPACE/extracted"
-
-          SETTINGS=$(find "$ROOT" \
-            -type f \
-            \( -name "settings.gradle.kts" \
-               -o -name "settings.gradle" \) \
-            -not -path "*/.gradle/*" \
-            | head -n 1)
-
+          SETTINGS=$(find "$GITHUB_WORKSPACE/extracted" -type f \( -name "settings.gradle.kts" -o -name "settings.gradle" \) -not -path "*/.gradle/*" | head -n 1)
           if [ -z "$SETTINGS" ]; then
             echo "ERROR: settings.gradle(.kts) not found."
-            echo "The ZIP may not contain a complete Gradle project."
             exit 1
           fi
-
-          PROJECT_DIR=$(dirname "$SETTINGS")
-
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
-          echo "Gradle project: $PROJECT_DIR"
-          ls -la "$PROJECT_DIR"
+          echo "dir=$(dirname "$SETTINGS")" >> "$GITHUB_OUTPUT"
 
       - name: Write google-services.json
         env:
           GS_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          set -e
-
-          PROJECT_DIR="${{ steps.loc.outputs.dir }}"
-
           if [ -n "$GS_JSON" ]; then
-            APP_DIR="$PROJECT_DIR/app"
-            mkdir -p "$APP_DIR"
-            printf '%s' "$GS_JSON" > "$APP_DIR/google-services.json"
-            echo "google-services.json created."
-          else
-            echo "GOOGLE_SERVICES_JSON secret not configured; skipping."
+            mkdir -p "${{ steps.loc.outputs.dir }}/app"
+            printf '%s' "$GS_JSON" > "${{ steps.loc.outputs.dir }}/app/google-services.json"
           fi
+
+      - name: Install Blender
+        run: sudo snap install blender --classic
+
+      - name: Build 3D models
+        working-directory: ${{ steps.loc.outputs.dir }}
+        run: blender -b --python-exit-code 1 --python tools/make_models.py
+
+      - name: Upload model preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-preview
+          path: ${{ steps.loc.outputs.dir }}/preview.png
 
       - name: Build Debug APK
         working-directory: ${{ steps.loc.outputs.dir }}
-        run: |
-          gradle assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
