@@ -1,95 +1,16 @@
-name: Build Models
-
+name: Build Capybara
 on:
   workflow_dispatch:
-
-permissions:
-  contents: read
-
-concurrency:
-  group: build-models-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  models:
-    name: Build 3D Models
+  build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Blender
-        run: |
-          sudo snap install blender --classic
-          blender --version
-
-      - name: Install system rendering libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libegl1 \
-            libgl1 \
-            libxrender1 \
-            libxext6 \
-            libxi6 \
-            libxfixes3
-
-      - name: Install NumPy for Blender
-        run: |
-          blender -b --python-expr "
-          import ensurepip
-          ensurepip.bootstrap()
-          import subprocess, sys
-          subprocess.check_call([
-              sys.executable,
-              '-m',
-              'pip',
-              'install',
-              '--upgrade',
-              'numpy'
-          ])
-          "
-
-      - name: Verify Blender dependencies
-        run: |
-          blender -b --python-expr "
-          import bpy
-          import numpy
-          print('Blender:', bpy.app.version_string)
-          print('NumPy:', numpy.__version__)
-          print('Dependencies OK')
-          "
-
-      - name: Build models
-        run: |
-          blender -b \
-            --python-exit-code 1 \
-            --python make_models.py
-
-      - name: Verify generated files
-        run: |
-          set -e
-
-          test -f app/src/main/assets/Models/capybara.glb
-          test -f capybara_preview.png
-          test -f capybara_front.png
-          test -f capybara_side.png
-          test -f capybara_back.png
-          test -f capybara_three_quarter.png
-
-          echo "All files generated successfully."
-
-      - name: Upload models and previews
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
+      - run: sudo snap install blender --classic
+      - run: blender -b --python-exit-code 1 -P build_capybara.py
+      - uses: actions/upload-artifact@v4
         with:
-          name: capybara-3d-models
+          name: capybara
           path: |
-            app/src/main/assets/Models/*.glb
-            capybara_preview.png
-            capybara_front.png
-            capybara_side.png
-            capybara_back.png
-            capybara_three_quarter.png
-          if-no-files-found: error
-          retention-days: 14
+            app/src/main/assets/Models/capybara.glb
+            previews/*.png
