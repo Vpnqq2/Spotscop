@@ -1,18 +1,22 @@
-name: Build Capybara
+name: Build 3D characters
 on:
   workflow_dispatch:
+  push:
+    paths: [make_characters.py, .github/workflows/blender.yml]
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  blender:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo snap install blender --classic
-      - run: blender -b --python-exit-code 1 -P build_capybara.py
-      - run: blender -b --python-exit-code 1 -P build_world.py
+      - name: Install Blender 4.2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxrender1 libxi6 libxkbcommon0 libsm6 libxxf86vm1 libxfixes3 libgl1
+          wget -q https://download.blender.org/release/Blender4.2/blender-4.2.3-linux-x64.tar.xz
+          tar -xf blender-4.2.3-linux-x64.tar.xz
+      - name: Generate models
+        run: ./blender-4.2.3-linux-x64/blender -b --python-exit-code 1 -P make_characters.py
       - uses: actions/upload-artifact@v4
         with:
-          name: capybara
-          path: |
-            app/src/main/assets/Models/capybara.glb
-            app/src/main/assets/Models/world.glb
-            previews/*.png
+          name: characters
+          path: output/
