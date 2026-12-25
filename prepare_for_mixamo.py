@@ -1,15 +1,5 @@
 import bpy
 import os
-import sys
-
-# ------------------------------------------------------------
-# Convert a GLB character to an FBX suitable for Mixamo upload.
-#
-# Put this script beside sample.glb, then run:
-# blender -b --python prepare_for_mixamo.py
-#
-# Output: sample_mixamo.fbx
-# ------------------------------------------------------------
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 INPUT_GLB = os.path.join(BASE_DIR, "sample.glb")
@@ -17,22 +7,18 @@ OUTPUT_FBX = os.path.join(BASE_DIR, "sample_mixamo.fbx")
 
 
 def log(message):
-    print("[MIXAMO EXPORT] " + str(message))
+    print("[MIXAMO EXPORT] " + str(message), flush=True)
 
 
-def main():
-    if not os.path.isfile(INPUT_GLB):
-        raise FileNotFoundError(
-            "Cannot find sample.glb beside this script: " + INPUT_GLB
-        )
+def import_glb(path):
+    if not os.path.isfile(path):
+        raise FileNotFoundError("Cannot find input GLB: " + path)
 
-    # Start with an empty scene.
-    bpy.ops.object.select_all(action="SELECT")
-    bpy.ops.object.delete(use_global=False)
+    log("Importing: " + path)
+    result = bpy.ops.import_scene.gltf(filepath=path)
 
-    # Import the original GLB.
-    log("Importing: " + INPUT_GLB)
-    bpy.ops.import_scene.gltf(filepath=INPUT_GLB)
+    if "FINISHED" not in result:
+        raise RuntimeError("GLB import did not finish.")
 
     meshes = [
         obj for obj in bpy.context.scene.objects
@@ -43,45 +29,107 @@ def main():
         raise RuntimeError("The GLB contains no mesh objects.")
 
     log("Mesh objects found: " + str(len(meshes)))
+    return meshes
 
-    # Select mesh objects only. This intentionally excludes any existing
-    # armature so Mixamo can attempt its own Auto-Rigging on the mesh.
+
+def export_fbx_compatible(meshes, output_path):
+
+    # Keep only mesh objects for Mixamo Auto-Rigging.
     bpy.ops.object.select_all(action="DESELECT")
+
+    for obj in list(bpy.context.scene.objects):
+        if obj.type != "MESH":
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    meshes = [
+        obj for obj in bpy.context.scene.objects
+        if obj.type == "MESH"
+    ]
+
+    if not meshes:
+        raise RuntimeError("No mesh objects remain for FBX export.")
+
     for obj in meshes:
         obj.select_set(True)
 
     bpy.context.view_layer.objects.active = meshes[0]
 
-    # Export an FBX with geometry and material/texture references.
-    # COPY asks Blender to copy external textures where possible.
-    os.makedirs(BASE_DIR, exist_ok=True)
+    # Detect supported properties in this Blender version.
+    operator = bpy.ops.export_scene.fbx
 
-    log("Exporting FBX: " + OUTPUT_FBX)
-    result = bpy.ops.export_scene.fbx(
-        filepath=OUTPUT_FBX,
-        use_selection=True,
-        object_types={'MESH'},
-        apply_unit_scale=True,
-        bake_space_transform=False,
-        mesh_smooth_type='FACE',
-        use_mesh_modifiers=True,
-        add_leaf_bones=False,
-        path_mode='COPY',
-        embed_textures=True,
-        axis_forward='-Z',
-        axis_up='Y'
+    supported = {
+        prop.identifier
+        for prop in operator.get_rna_type().properties
+    }
+
+    requested = {
+        "filepath": output_path,
+        "check_existing": False,
+        "use_selection": True,
+        "object_types": {"MESH"},
+        "apply_unit_scale": True,
+        "apply_scale_options": "FBX_SCALE_ALL",
+        "bake_space_transform": False,
+        "mesh_smooth_type": "FACE",
+        "use_mesh_modifiers": True,
+        "use_mesh_modifiers_render": True,
+        "add_leaf_bones": False,
+        "path_mode": "COPY",
+        "embed_textures": True,
+        "axis_forward": "-Z",
+        "axis_up": "Y",
+        "use_custom_props": False,
+        "bake_anim": False,
+    }
+
+    kwargs = {
+        key: value
+        for key, value in requested.items()
+        if key in supported
+    }
+
+    if "filepath" not in kwargs:
+        raise RuntimeError("FBX exporter has no filepath property.")
+
+    ignored = sorted(set(requested) - set(kwargs))
+
+    if ignored:
+        log("Ignoring unsupported options: " + ", ".join(ignored))
+
+    log("Exporting FBX: " + output_path)
+
+    result = operator(**kwargs)
+
+    if "FINISHED" not in result:
+        raise RuntimeError("FBX export did not finish: " + str(result))
+
+    if not os.path.isfile(output_path):
+        raise RuntimeError("FBX file was not created.")
+
+    if os.path.getsize(output_path) == 0:
+        raise RuntimeError("FBX file is empty.")
+
+    log("SUCCESS: " + output_path)
+    log("File size: " + str(os.path.getsize(output_path)) + " bytes")
+
+
+def main():
+
+    log("Starting GLB to FBX conversion")
+    log("Blender version: " + bpy.app.version_string)
+    log("Script directory: " + BASE_DIR)
+
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+
+    meshes = import_glb(INPUT_GLB)
+
+    export_fbx_compatible(
+        meshes,
+        OUTPUT_FBX
     )
 
-    if 'FINISHED' not in result:
-        raise RuntimeError("Blender FBX export did not finish.")
-
-    if not os.path.isfile(OUTPUT_FBX) or os.path.getsize(OUTPUT_FBX) == 0:
-        raise RuntimeError("FBX file was not created or is empty.")
-
-    log("SUCCESS")
-    log("Output: " + OUTPUT_FBX)
-    log("Size: " + str(os.path.getsize(OUTPUT_FBX)) + " bytes")
-    log("Upload sample_mixamo.fbx to Mixamo, not the original ZIP/GLB.")
+    log("Conversion completed!")
 
 
 if __name__ == "__main__":
