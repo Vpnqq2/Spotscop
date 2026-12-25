@@ -304,6 +304,10 @@ for s, k in ((-1, 'L'), (1, 'R')):
     air.update({'thigh' + k: (-30, 0, 0), 'shin' + k: (55, 0, 0),
                 'arm' + k: (-70, -s * 30, 0), 'fore' + k: (-25, 0, 0)})
 
+slide = {'move': (0, 0, -.70), 'chest': (-60, 0, 0), 'head': (40, 0, 0)}
+for k in 'LR':
+    slide.update({'thigh' + k: (-85, 0, 0), 'shin' + k: (10, 0, 0), 'arm' + k: (40, 0, 0)})
+
 def wave(z):
     return {'armR': (0, -100, 0), 'foreR': (0, -z, 0), 'head': (0, 8, 0)}
 
@@ -313,6 +317,7 @@ ANIMS = {
     'Walk': timed(gait(25, 35, 15, 4, .025), 8),
     'Run': timed(gait(48, 90, 75, 16, .08), 5),
     'Jump': [(1, {}), (7, crouch), (15, air), (20, air), (27, crouch), (33, {})],
+    'Slide': [(1, {}), (6, slide), (22, slide), (30, {})],
     'Wave': [(1, {}), (10, wave(20)), (17, wave(60)), (24, wave(20)), (31, wave(60)), (42, {})],
 }
 
