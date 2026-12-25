@@ -1,199 +1,258 @@
-import bpy, math, os
+import bpy
+import math
+import os
 from mathutils import Vector
 
-os.makedirs("output", exist_ok=True)
-bpy.ops.wm.read_factory_settings(use_empty=True)
-scene = bpy.context.scene
+# ------------------------------------------------------------
+# Capybara GLB auto-rig + basic animation generator
+# Input:  sample.glb in repository root
+# Output: output/capybara_animated.glb
+#
+# IMPORTANT:
+# This is an AUTOMATIC FIRST PASS. AI-generated single-mesh
+# characters often need manual weight cleanup for production.
+# ------------------------------------------------------------
 
-def lin(h):
-    c = [int(h[i:i+2], 16) / 255 for i in (0, 2, 4)]
-    return [((v + 0.055) / 1.055) ** 2.4 if v > 0.04 else v / 12.92 for v in c] + [1]
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+INPUT_GLB = os.path.join(ROOT, "sample.glb")
+OUTPUT_DIR = os.path.join(ROOT, "output")
+OUTPUT_GLB = os.path.join(OUTPUT_DIR, "capybara_animated.glb")
 
-def mat(name, hexc, rough=0.5, bump=0.0, scale=40):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    nt = m.node_tree
-    b = nt.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = lin(hexc)
-    b.inputs["Roughness"].default_value = rough
-    if bump:
-        noise = nt.nodes.new("ShaderNodeTexNoise")
-        noise.inputs["Scale"].default_value = scale
-        bp = nt.nodes.new("ShaderNodeBump")
-        bp.inputs["Strength"].default_value = bump
-        bp.inputs["Distance"].default_value = 0.05
-        nt.links.new(noise.outputs["Fac"], bp.inputs["Height"])
-        nt.links.new(bp.outputs["Normal"], b.inputs["Normal"])
-    return m
+# Character orientation assumptions after Blender's glTF import:
+# Z = up, X = left/right, -Y = forward.
+# If the imported character lies on its side, correct its rotation
+# in Blender before rigging or adjust the import orientation.
+FPS = 30
 
-def done(o, m, smooth=True):
-    o.data.materials.clear()
-    o.data.materials.append(m)
-    if smooth and o.type == "MESH":
-        for p in o.data.polygons:
-            p.use_smooth = True
-    return o
+def clear_scene():
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.delete(use_global=False)
+    for datablocks in (bpy.data.actions, bpy.data.armatures, bpy.data.meshes):
+        pass
 
-def apply(o, mod):
-    bpy.context.view_layer.objects.active = o
-    bpy.ops.object.modifier_apply(modifier=mod.name)
+def import_character(path):
+    if not os.path.isfile(path):
+        raise FileNotFoundError("Cannot find input GLB: " + path)
+    bpy.ops.import_scene.gltf(filepath=path)
+    meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+    if not meshes:
+        raise RuntimeError("The GLB did not contain any mesh objects.")
+    # Keep every imported mesh and its materials/textures.
+    bpy.context.view_layer.update()
+    return meshes
 
-def sphere(loc, r, scale=(1, 1, 1)):
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=r, location=loc, segments=32, ring_count=16)
-    o = bpy.context.object
-    o.scale = scale
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-    return o
+def world_bounds(objects):
+    points = []
+    for obj in objects:
+        for corner in obj.bound_box:
+            points.append(obj.matrix_world @ Vector(corner))
+    if not points:
+        raise RuntimeError("Could not calculate character bounds.")
+    mins = Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
+    maxs = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
+    return mins, maxs
 
-def limb(a, b, r1, r2):
-    a, b = Vector(a), Vector(b)
-    return [sphere(a.lerp(b, i / 9), r1 + (r2 - r1) * i / 9) for i in range(10)]
+def make_bone(ebones, name, head, tail, parent=None, deform=True):
+    b = ebones.new(name)
+    b.head = head
+    b.tail = tail
+    b.use_deform = deform
+    if parent:
+        b.parent = parent
+        b.use_connect = False
+    return b
 
-def curve(points, radii, depth, m):
-    c = bpy.data.curves.new("c", "CURVE")
-    c.dimensions, c.bevel_depth, c.use_fill_caps = "3D", depth, True
-    s = c.splines.new("BEZIER")
-    s.bezier_points.add(len(points) - 1)
-    for p, co, r in zip(s.bezier_points, points, radii):
-        p.co, p.radius = co, r
-        p.handle_left_type = p.handle_right_type = "AUTO"
-    o = bpy.data.objects.new("curve", c)
-    scene.collection.objects.link(o)
-    return done(o, m)
+def build_armature(meshes):
+    mins, maxs = world_bounds(meshes)
+    size = maxs - mins
+    center = (mins + maxs) * 0.5
+    # Character is expected upright in Blender (Z-up).
+    # Ratios make the rig adapt to the model's actual scale.
+    h = size.z
+    w = size.x
+    d = size.y
+    if h < max(w, d) * 0.72:
+        print("WARNING: Character bounds do not look upright (Z-up).")
+        print("Bounds size:", tuple(round(v, 4) for v in size))
+        print("The rig may be placed incorrectly. Check model orientation.")
 
-# ---------- الفأر: جسم واحد متصل ----------
-parts = [sphere((0, 0.02, 1.58), 0.42, (1, 0.9, 1.12)),
-         sphere((0, 0, 1.92), 0.3),
-         sphere((0, -0.06, 2.36), 0.45, (1.05, 0.95, 0.95)),
-         sphere((0, -0.42, 2.24), 0.23, (1, 1.15, 0.8))]
-ears, paws = [], []
-for s in (-1, 1):
-    parts.append(sphere((s * 0.22, -0.3, 2.22), 0.19))
-    ear = Vector((s * 0.46, 0.02, 2.82))
-    ears.append(ear)
-    parts.append(sphere(ear, 0.34, (1, 0.27, 1)))
-    hand, foot = (s * 0.88, -0.1, 1.72), (s * 0.34, -0.38, 1.05)
-    paws += [Vector(hand), Vector(foot)]
-    parts += limb((s * 0.3, 0, 1.78), hand, 0.14, 0.09)
-    parts += limb((s * 0.24, 0, 1.38), foot, 0.2, 0.1)
-    parts.append(sphere(hand, 0.12))
-    parts.append(sphere(foot, 0.13, (1, 1.5, 0.75)))
+    x = max(w * 0.5, 0.05)
+    z0 = mins.z
+    z1 = maxs.z
+    y = center.y
+    # Approximate body landmarks. These are deliberately conservative
+    # because the source is one fused mesh.
+    z_ankle = z0 + h * 0.10
+    z_knee = z0 + h * 0.27
+    z_hip = z0 + h * 0.43
+    z_spine = z0 + h * 0.56
+    z_chest = z0 + h * 0.68
+    z_neck = z0 + h * 0.79
+    z_head = z0 + h * 0.88
+    z_top = z1
+    arm_y = y
+    arm_x = x * 0.90
+    elbow_x = x * 1.00
+    wrist_x = x * 1.02
+    front_y = mins.y - d * 0.02
 
-bpy.ops.object.select_all(action="DESELECT")
-for p in parts:
-    p.select_set(True)
-bpy.context.view_layer.objects.active = parts[0]
-bpy.ops.object.join()
-body = bpy.context.object
-body.name = "Mouse"
-r = body.modifiers.new("r", "REMESH")
-r.mode, r.voxel_size = "VOXEL", 0.022
-apply(body, r)
-sm = body.modifiers.new("s", "SMOOTH")
-sm.factor, sm.iterations = 0.6, 8
-apply(body, sm)
-dc = body.modifiers.new("d", "DECIMATE")
-dc.ratio = 0.25
-apply(body, dc)
+    arm_data = bpy.data.armatures.new("Capybara_Armature")
+    rig = bpy.data.objects.new("Capybara_Rig", arm_data)
+    bpy.context.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = arm_data.edit_bones
 
-# تلوين: فرو كريمي، بطن أبيض، أذنان وأطراف وردية
-col = body.data.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
-mw = body.matrix_world
-for i, v in enumerate(body.data.vertices):
-    p = mw @ v.co
-    c = lin("d9cfc6")
-    if (p - Vector((0, -0.38, 1.6))).length < 0.36 or (p - Vector((0, -0.55, 2.18))).length < 0.3:
-        c = lin("fbf5ee")
-    for e in ears:
-        if p.y < e.y and Vector((p.x - e.x, p.z - e.z)).length < 0.24:
-            c = lin("f29cab")
-    if any((p - q).length < 0.17 for q in paws):
-        c = lin("f4a9b2")
-    col.data[i].color = c
-fur = mat("fur", "ffffff", 0.85, 0.5, 70)
-vc = fur.node_tree.nodes.new("ShaderNodeVertexColor")
-vc.layer_name = "Col"
-fur.node_tree.links.new(vc.outputs["Color"], fur.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
-done(body, fur)
+    root = make_bone(eb, "root", (center.x, y, z0), (center.x, y, z_hip), deform=False)
+    pelvis = make_bone(eb, "pelvis", (center.x, y, z_hip), (center.x, y, z_spine), root)
+    spine = make_bone(eb, "spine", (center.x, y, z_spine), (center.x, y, z_chest), pelvis)
+    chest = make_bone(eb, "chest", (center.x, y, z_chest), (center.x, y, z_neck), spine)
+    neck = make_bone(eb, "neck", (center.x, y, z_neck), (center.x, y, z_head), chest)
+    head = make_bone(eb, "head", (center.x, y, z_head), (center.x, y, z_top), neck)
 
-black, white = mat("eye", "150c0a", 0.05), mat("shine", "ffffff", 0.3)
-pink, red = mat("pink", "ee7f93", 0.35), mat("scarf", "d6262b", 0.8, 0.8, 90)
-for s in (-1, 1):
-    done(sphere((s * 0.18, -0.45, 2.45), 0.095, (0.9, 0.7, 1.15)), black)
-    done(sphere((s * 0.155, -0.525, 2.49), 0.025), white)
-    curve([(s * 0.18, -0.45, 2.57), (s * 0.27, -0.42, 2.6)], [1, 0.5], 0.018, black)
-    for k in (-1, 0, 1):
-        curve([(s * 0.12, -0.64, 2.22), (s * 0.4, -0.68, 2.22 + k * 0.06), (s * 0.66, -0.58, 2.2 + k * 0.12)], [1, 0.8, 0.2], 0.005, white)
-done(sphere((0, -0.69, 2.28), 0.07, (1.2, 0.9, 0.9)), pink)
-curve([(-0.1, -0.64, 2.13), (0, -0.66, 2.1), (0.1, -0.64, 2.13)], [0.6, 1, 0.6], 0.012, black)
-bpy.ops.mesh.primitive_torus_add(major_radius=0.31, minor_radius=0.1, location=(0, -0.02, 1.98), major_segments=64, minor_segments=20)
-done(bpy.context.object, red)
-curve([(0.2, 0.22, 1.98), (0.45, 0.48, 1.86), (0.62, 0.72, 1.93)], [1, 1.1, 0.8], 0.085, red)
-curve([(0, 0.3, 1.35), (0.05, 0.85, 1.05), (0.4, 1.2, 1.15), (0.55, 1.15, 1.65)], [1, 0.75, 0.5, 0.15], 0.075, pink)
+    for side, sign in (("L", 1), ("R", -1)):
+        hip = (center.x + sign*x*0.28, y, z_hip)
+        knee = (center.x + sign*x*0.30, y, z_knee)
+        ankle = (center.x + sign*x*0.30, front_y, z_ankle)
+        toe = (center.x + sign*x*0.30, front_y - d*0.16, z0 + h*0.035)
+        thigh = make_bone(eb, f"thigh.{side}", hip, knee, pelvis)
+        shin = make_bone(eb, f"shin.{side}", knee, ankle, thigh)
+        make_bone(eb, f"foot.{side}", ankle, toe, shin)
 
-# ---------- قرص الجبنة ----------
-cheese, wax = mat("cheese", "ffc22e", 0.4, 0.25, 8), mat("wax", "b3271f", 0.25)
-bpy.ops.mesh.primitive_cylinder_add(vertices=96, radius=1, depth=0.8, rotation=(0, math.pi / 2, 0))
-wheel = bpy.context.object
-wheel.name = "Cheese"
-done(wheel, cheese, False)
-holes = [(0.4, 0.5, 0.35, .19), (0.4, -0.55, 0.1, .14), (0.4, 0.05, -0.6, .22), (-0.4, -0.3, 0.55, .2),
-         (-0.4, 0.55, -0.2, .16), (-0.4, -0.35, -0.5, .13), (0.2, 0.97, -0.2, .17), (-0.15, -0.8, -0.62, .15)]
-for x, y, z, rad in holes:
-    h = done(sphere((x, y, z), rad), cheese)
-    bo = wheel.modifiers.new("b", "BOOLEAN")
-    bo.operation, bo.object, bo.solver = "DIFFERENCE", h, "EXACT"
-    apply(wheel, bo)
-    bpy.data.objects.remove(h)
-bv = wheel.modifiers.new("v", "BEVEL")
-bv.width, bv.segments, bv.limit_method = 0.05, 4, "ANGLE"
-apply(wheel, bv)
-for p in wheel.data.polygons:
-    p.use_smooth = True
-bpy.context.view_layer.objects.active = wheel
-wheel.select_set(True)
-bpy.ops.object.shade_smooth_by_angle(angle=math.radians(40)) if hasattr(bpy.ops.object, "shade_smooth_by_angle") else None
-for s in (-1, 1):
-    bpy.ops.mesh.primitive_torus_add(major_radius=0.96, minor_radius=0.055, location=(s * 0.36, 0, 0), rotation=(0, math.pi / 2, 0), major_segments=96)
-    done(bpy.context.object, wax)
-    bpy.ops.object.text_add(location=(s * 0.41, 0, 0), rotation=(math.pi / 2, 0, s * math.pi / 2))
-    t = bpy.context.object
-    t.data.body, t.data.size, t.data.extrude = "ROLLY", 0.33, 0.02
-    t.data.align_x = t.data.align_y = "CENTER"
-    bpy.ops.object.convert(target="MESH")
-    done(bpy.context.object, wax, False)
+        shoulder = (center.x + sign*arm_x, arm_y, z_chest*0.98)
+        elbow = (center.x + sign*elbow_x, arm_y, z_spine + h*0.02)
+        wrist = (center.x + sign*wrist_x, arm_y - d*0.015, z_hip + h*0.10)
+        hand = (center.x + sign*wrist_x, arm_y - d*0.04, z_hip + h*0.035)
+        upper = make_bone(eb, f"upper_arm.{side}", shoulder, elbow, chest)
+        fore = make_bone(eb, f"forearm.{side}", elbow, wrist, upper)
+        make_bone(eb, f"hand.{side}", wrist, hand, fore)
 
-bpy.ops.export_scene.gltf(filepath="output/mouse_cheese.glb", export_format="GLB", export_apply=True)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    rig.show_in_front = True
+    arm_data.display_type = "OCTAHEDRAL"
 
-# ---------- صور المعاينة ----------
-bpy.ops.mesh.primitive_plane_add(size=40, location=(0, 0, -1.02))
-done(bpy.context.object, mat("floor", "b97a45", 0.6, 0.3, 3))
-world = bpy.data.worlds.new("w")
-scene.world = world
-world.use_nodes = True
-bg = world.node_tree.nodes["Background"]
-bg.inputs["Color"].default_value = lin("a9d4f5")
-bg.inputs["Strength"].default_value = 0.6
+    # Automatic weights: best-effort starting point for a single fused mesh.
+    for obj in meshes:
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        rig.select_set(True)
+        bpy.context.view_layer.objects.active = rig
+        try:
+            bpy.ops.object.parent_set(type="ARMATURE_AUTO")
+        except Exception as exc:
+            print("Automatic weights failed for", obj.name, ":", exc)
+            # Fallback: parent without weights so the script can report failure clearly.
+            obj.parent = rig
+            raise RuntimeError(
+                "Automatic weights failed. This mesh may need topology cleanup "
+                "or manual weight painting before animation export."
+            )
+        # Ensure armature modifier exists and points to this rig.
+        if not any(m.type == "ARMATURE" and m.object == rig for m in obj.modifiers):
+            mod = obj.modifiers.new("Capybara_Armature", "ARMATURE")
+            mod.object = rig
 
-def look(o, target=(0, 0, 0.9)):
-    o.rotation_euler = (Vector(target) - o.location).to_track_quat("-Z", "Y").to_euler()
+    bpy.ops.object.select_all(action="DESELECT")
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    return rig, (center, size, z0, z1)
 
-for loc, power, size in [((-4, -4, 5), 450, 3), ((5, -2, 2), 120, 4), ((1, 4, 4), 350, 2)]:
-    l = bpy.data.lights.new("l", "AREA")
-    l.energy, l.size = power, size
-    o = bpy.data.objects.new("l", l)
-    o.location = loc
-    look(o)
-    scene.collection.objects.link(o)
-cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
-cam.data.lens = 70
-scene.collection.objects.link(cam)
-scene.camera = cam
-scene.render.engine = "CYCLES"
-scene.cycles.samples = 64
-scene.render.resolution_x, scene.render.resolution_y = 900, 1200
-for name, loc in [("front", (3.8, -8.5, 2.8)), ("back", (-2.5, 9, 3.5))]:
-    cam.location = loc
-    look(cam)
-    scene.render.filepath = os.path.abspath(f"output/{name}.png")
-    bpy.ops.render.render(write_still=True)
+def key_pose(rig, frame, pose):
+    bpy.context.scene.frame_set(frame)
+    for bone_name, values in pose.items():
+        pb = rig.pose.bones.get(bone_name)
+        if not pb:
+            continue
+        pb.rotation_mode = "XYZ"
+        pb.rotation_euler = values
+        pb.keyframe_insert(data_path="rotation_euler", frame=frame, group=bone_name)
+
+def add_action(rig, name, frames, poses):
+    action = bpy.data.actions.new(name)
+    rig.animation_data_create()
+    rig.animation_data.action = action
+    for frame, pose in zip(frames, poses):
+        key_pose(rig, frame, pose)
+    # Make the action cyclic where appropriate.
+    for fc in action.fcurves:
+        for kp in fc.keyframe_points:
+            kp.interpolation = "BEZIER"
+        if name in ("Idle", "Run"):
+            mod = fc.modifiers.new("CYCLES")
+    rig.animation_data.action = None
+    return action
+
+def create_animations(rig):
+    neutral = {}
+    idle_a = {"spine": (0.025, 0, 0), "chest": (-0.025, 0, 0), "head": (0.015, 0, 0)}
+    idle_b = {"spine": (-0.025, 0, 0), "chest": (0.025, 0, 0), "head": (-0.015, 0, 0)}
+    add_action(rig, "Idle", [1, 16, 31], [idle_a, idle_b, idle_a])
+
+    run_a = {
+        "upper_arm.L": (0.55, 0, 0), "upper_arm.R": (-0.55, 0, 0),
+        "forearm.L": (-0.25, 0, 0), "forearm.R": (0.25, 0, 0),
+        "thigh.L": (-0.65, 0, 0), "thigh.R": (0.65, 0, 0),
+        "shin.L": (0.35, 0, 0), "shin.R": (-0.35, 0, 0),
+        "spine": (0.08, 0, 0)
+    }
+    run_b = {k: tuple(-v for v in val) for k, val in run_a.items()}
+    add_action(rig, "Run", [1, 9, 17], [run_a, run_b, run_a])
+
+    jump_a = {
+        "upper_arm.L": (-0.75, 0, 0), "upper_arm.R": (-0.75, 0, 0),
+        "thigh.L": (-0.35, 0, 0), "thigh.R": (-0.35, 0, 0),
+        "spine": (-0.10, 0, 0)
+    }
+    jump_b = {"upper_arm.L": (0.15, 0, 0), "upper_arm.R": (0.15, 0, 0),
+              "thigh.L": (0.25, 0, 0), "thigh.R": (0.25, 0, 0)}
+    add_action(rig, "Jump", [1, 8, 16], [neutral, jump_a, jump_b])
+
+    slide_a = {"spine": (0.45, 0, 0), "chest": (0.20, 0, 0),
+               "upper_arm.L": (0.65, 0, 0), "upper_arm.R": (0.65, 0, 0),
+               "thigh.L": (-0.55, 0, 0), "thigh.R": (-0.55, 0, 0)}
+    slide_b = {"spine": (0.30, 0, 0), "chest": (0.10, 0, 0),
+               "upper_arm.L": (0.45, 0, 0), "upper_arm.R": (0.45, 0, 0),
+               "thigh.L": (-0.35, 0, 0), "thigh.R": (-0.35, 0, 0)}
+    add_action(rig, "Slide", [1, 10, 20], [neutral, slide_a, slide_b])
+
+    fall_a = {"spine": (0.65, 0, 0), "chest": (0.45, 0, 0),
+              "upper_arm.L": (-0.9, 0, 0), "upper_arm.R": (0.9, 0, 0),
+              "thigh.L": (0.55, 0, 0), "thigh.R": (-0.55, 0, 0)}
+    add_action(rig, "Fall", [1, 10, 20], [neutral, fall_a, fall_a])
+
+    # Put all actions on NLA tracks so the glTF exporter can include them.
+    rig.animation_data_create()
+    for action in list(bpy.data.actions):
+        track = rig.animation_data.nla_tracks.new()
+        track.name = action.name
+        strip = track.strips.new(action.name, int(action.frame_range[0]), action)
+        strip.name = action.name
+        strip.action_frame_start = action.frame_range[0]
+        strip.action_frame_end = action.frame_range[1]
+
+def export_glb():
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.context.scene.render.fps = FPS
+    bpy.ops.export_scene.gltf(
+        filepath=OUTPUT_GLB,
+        export_format="GLB",
+        export_animations=True,
+        export_nla_strips=True,
+        export_skins=True,
+        export_apply=False
+    )
+    if not os.path.isfile(OUTPUT_GLB) or os.path.getsize(OUTPUT_GLB) < 1000:
+        raise RuntimeError("GLB export failed or produced an unexpectedly small file.")
+    print("SUCCESS:", OUTPUT_GLB, os.path.getsize(OUTPUT_GLB), "bytes")
+
+def main():
+    clear_scene()
+    meshes = import_character(INPUT_GLB)
+    rig, bounds = build_armature(meshes)
+    create_animations(rig)
+    export_glb()
+
+if __name__ == "__main__":
+    main()
