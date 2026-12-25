@@ -1,84 +1,24 @@
-name: Build APK
+name: Build Models
 
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
 
 jobs:
-  build:
+  models:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
-
-      - name: Extract ZIP Project
-        shell: bash
-        run: |
-          set -e
-          mkdir -p "$GITHUB_WORKSPACE/extracted"
-          ZIP_FILE=$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname "*.zip" -not -path "*/.git/*" | head -n 1)
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No ZIP project found in the repository."
-            exit 1
-          fi
-          echo "ZIP found: $ZIP_FILE"
-          unzip -oq "$ZIP_FILE" -d "$GITHUB_WORKSPACE/extracted"
-
-      - name: Locate Android Gradle Project
-        id: loc
-        shell: bash
-        run: |
-          set -e
-          SETTINGS=$(find "$GITHUB_WORKSPACE/extracted" -type f \( -name "settings.gradle.kts" -o -name "settings.gradle" \) -not -path "*/.gradle/*" | head -n 1)
-          if [ -z "$SETTINGS" ]; then
-            echo "ERROR: settings.gradle(.kts) not found."
-            exit 1
-          fi
-          echo "dir=$(dirname "$SETTINGS")" >> "$GITHUB_OUTPUT"
-
-      - name: Write google-services.json
-        env:
-          GS_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          if [ -n "$GS_JSON" ]; then
-            mkdir -p "${{ steps.loc.outputs.dir }}/app"
-            printf '%s' "$GS_JSON" > "${{ steps.loc.outputs.dir }}/app/google-services.json"
-          fi
+      - uses: actions/checkout@v4
 
       - name: Install Blender
         run: sudo snap install blender --classic
 
-      - name: Build 3D models
-        working-directory: ${{ steps.loc.outputs.dir }}
-        run: blender -b --python-exit-code 1 --python tools/make_models.py
+      - name: Build models
+        run: blender -b --python-exit-code 1 --python make_models.py
 
-      - name: Upload model preview
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: model-preview
-          path: ${{ steps.loc.outputs.dir }}/preview.png
-
-      - name: Build Debug APK
-        working-directory: ${{ steps.loc.outputs.dir }}
-        run: gradle assembleDebug --stacktrace
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SpotScope-debug-apk
-          path: ${{ steps.loc.outputs.dir }}/app/build/outputs/apk/debug/*.apk
+          name: models
+          path: |
+            preview.png
+            app/src/main/assets/Models/*.glb
           if-no-files-found: error
-          retention-days: 14
