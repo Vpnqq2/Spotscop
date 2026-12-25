@@ -1,4 +1,4 @@
-name: Animate Capybara GLB
+name: Prepare Capybara for Mixamo
 
 on:
   workflow_dispatch:
@@ -8,64 +8,52 @@ on:
       - master
     paths:
       - 'sample.glb'
-      - 'animate_character.py'
-      - '.github/workflows/Animate_Capybara.yml'
+      - 'prepare_for_mixamo.py'
+      - '.github/workflows/prepare-mixamo.yml'
 
 permissions:
   contents: read
 
-concurrency:
-  group: capybara-animation-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  animate:
-    name: Rig and Animate Capybara
+  convert:
+    name: Convert GLB to FBX
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Verify Project Files
+      - name: Verify Files
         run: |
-          pwd
+          echo "Repository files:"
           find . -maxdepth 3 -type f | sort
 
           test -f sample.glb
-          test -f animate_character.py
+          test -f prepare_for_mixamo.py
 
-      - name: Install Blender and NumPy
+      - name: Install Blender
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender python3-numpy
+          sudo apt-get install -y blender
 
           blender --version
-          python3 -c "import numpy; print('System NumPy:', numpy.__version__)"
 
-      - name: Check NumPy in Blender
-        run: |
-          blender -b --python-exit-code 1 --python-expr \
-            "import numpy; print('Blender NumPy:', numpy.__version__)"
-
-      - name: Prepare Output
+      - name: Convert GLB to FBX
         run: |
           mkdir -p output
 
-      - name: Rig and Animate Character
-        run: |
-          blender -b --python-exit-code 1 \
-            --python animate_character.py
+          blender -b \
+            --python-exit-code 1 \
+            --python prepare_for_mixamo.py
 
-      - name: Verify Generated GLB
-        run: |
-          test -s output/capybara_animated.glb
-          ls -lh output/capybara_animated.glb
+          test -s sample_mixamo.fbx
 
-      - name: Upload Animated Character
+          mv sample_mixamo.fbx output/sample_mixamo.fbx
+
+      - name: Upload FBX Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: capybara-animated-glb
-          path: output/capybara_animated.glb
+          name: capybara-mixamo-fbx
+          path: output/sample_mixamo.fbx
           if-no-files-found: error
           retention-days: 14
