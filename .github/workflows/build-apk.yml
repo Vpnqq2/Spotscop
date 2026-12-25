@@ -2,37 +2,85 @@ name: Build Models
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'make_models.py'
-      - '.github/workflows/build-models.yml'
 
 permissions:
   contents: read
 
+concurrency:
+  group: build-models-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   models:
+    name: Build 3D Models
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Install Blender
         run: |
-          sudo apt-get update
-          sudo apt-get install -y blender
+          sudo snap install blender --classic
+          blender --version
 
-      - name: Build Capybara model
-        run: blender -b --python-exit-code 1 --python make_models.py
+      - name: Install NumPy for Blender
+        run: |
+          blender -b --python-expr "
+          import ensurepip
+          ensurepip.bootstrap()
+          import subprocess, sys
+          subprocess.check_call([
+              sys.executable, '-m', 'pip',
+              'install', '--upgrade', 'numpy'
+          ])
+          "
 
-      - name: Upload models and previews
+      - name: Verify Blender and NumPy
+        run: |
+          blender -b --python-expr "
+          import sys
+          import numpy
+          print('Blender Python:', sys.version)
+          print('NumPy version:', numpy.__version__)
+          print('NumPy installation successful')
+          "
+
+      - name: Build models
+        run: |
+          blender -b \
+            --python-exit-code 1 \
+            --python make_models.py
+
+      - name: Verify generated files
+        run: |
+          echo "Checking generated files..."
+
+          test -f preview.png
+          test -f world.png
+
+          find app/src/main/assets/Models \
+            -maxdepth 1 \
+            -type f \
+            -name "*.glb"
+
+          if ! find app/src/main/assets/Models \
+            -maxdepth 1 \
+            -type f \
+            -name "*.glb" | grep -q .; then
+            echo "ERROR: No GLB models were generated"
+            exit 1
+          fi
+
+          echo "All generated files verified."
+
+      - name: Upload models
         uses: actions/upload-artifact@v4
         with:
-          name: capybara-models
+          name: capybara-3d-models
           path: |
-            app/src/main/assets/Models/capybara.glb
-            capybara_preview.png
-            capybara_front.png
-            capybara_side.png
-            capybara_back.png
-            capybara_three_quarter.png
+            preview.png
+            world.png
+            app/src/main/assets/Models/*.glb
           if-no-files-found: error
+          retention-days: 14
