@@ -1,75 +1,45 @@
-name: Prepare Capybara for Mixamo
+name: Rig and animate the mouse
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
     paths:
-      - 'sample.glb'
-      - 'prepare_for_mixamo.py'
-      - '.github/workflows/prepare-mixamo.yml'
-
-permissions:
-  contents: read
+      - "tools/**"
+      - ".github/workflows/rig-mouse.yml"
 
 jobs:
-  convert:
-    name: Convert GLB to FBX
+  rig:
     runs-on: ubuntu-latest
-
+    env:
+      BLENDER: blender-4.5.0-linux-x64
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Verify Files
+      - name: Cache Blender
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.BLENDER }}
+          key: ${{ env.BLENDER }}
+
+      - name: Download Blender
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          echo "Repository contents:"
-          find . -maxdepth 3 -type f | sort
+          curl -fL --retry 3 "https://download.blender.org/release/Blender4.5/$BLENDER.tar.xz" -o blender.tar.xz
+          tar -xf blender.tar.xz && rm blender.tar.xz
 
-          test -s sample.glb
-          test -s prepare_for_mixamo.py
-
-      - name: Install Blender and NumPy
+      - name: System libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender python3-numpy
+          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libsm6 libxkbcommon0
 
-          blender --version
-          python3 -c "import numpy; print('System NumPy:', numpy.__version__)"
+      - name: Rig and animate
+        run: '"./$BLENDER/blender" --background --factory-startup --python-exit-code 1 --python tools/rig_mouse.py'
 
-      - name: Verify NumPy Inside Blender
-        run: |
-          blender -b --python-exit-code 1 --python-expr "
-          import sys
-          print('Python version:', sys.version)
-          print('Python paths:', sys.path)
-          import numpy
-          print('Blender NumPy:', numpy.__version__)
-          "
-
-      - name: Convert GLB to FBX
-        run: |
-          mkdir -p output
-
-          blender -b \
-            --python-exit-code 1 \
-            --python prepare_for_mixamo.py
-
-          test -s sample_mixamo.fbx
-
-          mv sample_mixamo.fbx output/sample_mixamo.fbx
-
-      - name: Verify FBX
-        run: |
-          test -s output/sample_mixamo.fbx
-          ls -lh output/sample_mixamo.fbx
-
-      - name: Upload FBX Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: capybara-mixamo-fbx
-          path: output/sample_mixamo.fbx
+          name: mouse-animated
+          path: |
+            models/mouse_anim.glb
+            models/mouse_anim.fbx
           if-no-files-found: error
-          retention-days: 14
