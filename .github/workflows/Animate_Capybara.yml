@@ -1,70 +1,59 @@
-name: Build Android APK
+name: Build 3D assets
+
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+  push:
+    paths:
+      - tools/build_assets.py
+      - .github/workflows/build-assets.yml
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
-      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      BLENDER: blender-4.2.3-linux-x64
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check secrets
+      - name: System libraries
         run: |
-          ok=1
-          for s in UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD; do
-            [ -n "${!s}" ] || { echo "::error::Missing secret $s"; ok=0; }
-          done
-          [ $ok = 1 ]
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1-mesa-dri libegl1 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6
 
-      - name: Unzip project
-        id: unzip
+      - name: Cache Blender
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.BLENDER }}
+          key: ${{ env.BLENDER }}
+
+      - name: Download Blender
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          count=$(find . -maxdepth 1 -iname '*.zip' | wc -l)
-          [ "$count" = 1 ] || { echo "::error::Expected one zip in repo root, found $count"; exit 1; }
-          unzip -q ./*.[zZ][iI][pP] -d project
-          version=$(find project -path '*/ProjectSettings/ProjectVersion.txt' -not -path '*/__MACOSX/*' | head -n1)
-          [ -n "$version" ] || { echo "::error::No Unity project inside the zip"; exit 1; }
-          root=$(dirname "$(dirname "$version")")
-          for f in Packages/manifest.json Assets/Scripts/Game.cs Assets/Editor/BuildScript.cs; do
-            [ -f "$root/$f" ] || { echo "::error::Missing file $f"; exit 1; }
-          done
-          echo "path=$root" >> "$GITHUB_OUTPUT"
+          curl -fL --retry 3 -o blender.tar.xz https://download.blender.org/release/Blender4.2/$BLENDER.tar.xz
+          tar -xf blender.tar.xz
 
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+      - name: Export GLB assets
+        run: ./$BLENDER/blender -b --python-exit-code 1 -P tools/build_assets.py -- --no-render
 
-      - uses: actions/cache@v4
+      - name: Render preview (Eevee)
+        id: eevee
+        continue-on-error: true
+        timeout-minutes: 15
+        run: xvfb-run -a ./$BLENDER/blender -b --python-exit-code 1 -P tools/build_assets.py -- --render-only
+
+      - name: Render preview (Cycles fallback)
+        if: steps.eevee.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: ./$BLENDER/blender -b --python-exit-code 1 -P tools/build_assets.py -- --render-only --engine CYCLES
+
+      - name: Upload assets
+        uses: actions/upload-artifact@v4
         with:
-          path: ${{ steps.unzip.outputs.path }}/Library
-          key: Library-${{ hashFiles('*.zip') }}
-          restore-keys: Library-
-
-      - uses: game-ci/unity-builder@v4
-        with:
-          projectPath: ${{ steps.unzip.outputs.path }}
-          targetPlatform: Android
-          unityVersion: 2022.3.62f2
-          buildMethod: BuildScript.BuildAndroid
-          buildName: CubeRunner
-          androidExportType: androidPackage
-          versioning: None
-          allowDirtyBuild: true
-
-      - name: Verify APK
-        run: |
-          apk=$(find build -name '*.apk' | head -n1)
-          [ -n "$apk" ] || { echo "::error::No APK produced. See the Unity log."; exit 1; }
-          ls -lh "$apk"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: CubeRunner-debug-apk
-          path: build/**/*.apk
+          name: penguin-slide-assets
+          path: |
+            assets/kit/
+            preview/
           if-no-files-found: error
