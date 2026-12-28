@@ -1,45 +1,70 @@
-name: Rig and animate the mouse
-
+name: Build Android APK
 on:
-  workflow_dispatch:
   push:
-    paths:
-      - "tools/**"
-      - ".github/workflows/rig-mouse.yml"
+    branches: [main]
+  workflow_dispatch:
 
 jobs:
-  rig:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     env:
-      BLENDER: blender-4.5.0-linux-x64
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache Blender
-        id: cache
-        uses: actions/cache@v4
+      - name: Check secrets
+        run: |
+          ok=1
+          for s in UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD; do
+            [ -n "${!s}" ] || { echo "::error::Missing secret $s"; ok=0; }
+          done
+          [ $ok = 1 ]
+
+      - name: Unzip project
+        id: unzip
+        run: |
+          count=$(find . -maxdepth 1 -iname '*.zip' | wc -l)
+          [ "$count" = 1 ] || { echo "::error::Expected one zip in repo root, found $count"; exit 1; }
+          unzip -q ./*.[zZ][iI][pP] -d project
+          version=$(find project -path '*/ProjectSettings/ProjectVersion.txt' -not -path '*/__MACOSX/*' | head -n1)
+          [ -n "$version" ] || { echo "::error::No Unity project inside the zip"; exit 1; }
+          root=$(dirname "$(dirname "$version")")
+          for f in Packages/manifest.json Assets/Scripts/Game.cs Assets/Editor/BuildScript.cs; do
+            [ -f "$root/$f" ] || { echo "::error::Missing file $f"; exit 1; }
+          done
+          echo "path=$root" >> "$GITHUB_OUTPUT"
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+
+      - uses: actions/cache@v4
         with:
-          path: ${{ env.BLENDER }}
-          key: ${{ env.BLENDER }}
+          path: ${{ steps.unzip.outputs.path }}/Library
+          key: Library-${{ hashFiles('*.zip') }}
+          restore-keys: Library-
 
-      - name: Download Blender
-        if: steps.cache.outputs.cache-hit != 'true'
+      - uses: game-ci/unity-builder@v4
+        with:
+          projectPath: ${{ steps.unzip.outputs.path }}
+          targetPlatform: Android
+          unityVersion: 2022.3.62f2
+          buildMethod: BuildScript.BuildAndroid
+          buildName: CubeRunner
+          androidExportType: androidPackage
+          versioning: None
+          allowDirtyBuild: true
+
+      - name: Verify APK
         run: |
-          curl -fL --retry 3 "https://download.blender.org/release/Blender4.5/$BLENDER.tar.xz" -o blender.tar.xz
-          tar -xf blender.tar.xz && rm blender.tar.xz
-
-      - name: System libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libsm6 libxkbcommon0
-
-      - name: Rig and animate
-        run: '"./$BLENDER/blender" --background --factory-startup --python-exit-code 1 --python tools/rig_mouse.py'
+          apk=$(find build -name '*.apk' | head -n1)
+          [ -n "$apk" ] || { echo "::error::No APK produced. See the Unity log."; exit 1; }
+          ls -lh "$apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: mouse-animated
-          path: |
-            models/mouse_anim.glb
-            models/mouse_anim.fbx
+          name: CubeRunner-debug-apk
+          path: build/**/*.apk
           if-no-files-found: error
