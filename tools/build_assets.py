@@ -9,9 +9,9 @@ import os
 import random
 import sys
 
+import bpy  # must be first: it makes bmesh and mathutils importable
 import bmesh
-import bpy
-from mathutils import Matrix, Vector, noise
+from mathutils import Vector, noise
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--no-render", action="store_true")
