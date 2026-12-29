@@ -1,51 +1,44 @@
-name: Build 3D assets
+name: Split GLB Accessories
 
 on:
   workflow_dispatch:
   push:
+    branches: [main, master]
     paths:
-      - tools/build_assets.py
-      - .github/workflows/build-assets.yml
+      - "tridify-e25251.glb"
+      - "split_glb_accessories.py"
+      - ".github/workflows/split-glb.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: split-glb-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+  split-glb:
+    name: Separate GLB Mesh Parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: System libraries
+      - name: Install Blender
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libgl1 libgl1-mesa-dri libegl1 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6
+          sudo apt-get install -y blender
+          blender --version
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+      - name: Split disconnected mesh parts
+        run: |
+          blender -b --python-exit-code 1 --python split_glb_accessories.py
 
-      - name: Install Blender (bpy from PyPI)
-        run: pip install "bpy~=4.5.0"
-
-      - name: Export GLB assets
-        run: python tools/build_assets.py -- --no-render
-
-      - name: Render preview (Eevee)
-        id: eevee
-        continue-on-error: true
-        timeout-minutes: 15
-        run: xvfb-run -a python tools/build_assets.py -- --render-only
-
-      - name: Render preview (Cycles fallback)
-        if: steps.eevee.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 20
-        run: python tools/build_assets.py -- --render-only --engine CYCLES
-
-      - name: Upload assets
+      - name: Upload separated GLB
         uses: actions/upload-artifact@v4
         with:
-          name: penguin-slide-assets
-          path: |
-            assets/kit/
-            preview/
+          name: separated-accessories-glb
+          path: output/accessories_separated.glb
           if-no-files-found: error
+          retention-days: 14
