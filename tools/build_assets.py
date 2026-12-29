@@ -493,7 +493,20 @@ def setup_preview():
 # ---------------------------------------------------------------------------
 
 def main():
+    # Reset Blender first. This removes all datablocks, including materials.
+    # Therefore materials must be created AFTER the reset, not at module load.
     bpy.ops.wm.read_factory_settings(use_empty=True)
+
+    global MAT_ICE_TOP, MAT_ICE_LIGHT, MAT_ICE_MID, MAT_ICE_DARK
+    global MAT_SNOW, MAT_SNOW_SHADE, MAT_GLOW
+
+    MAT_ICE_TOP = make_material("Ice - polished blue top", "65CFFB", 0.2, 0.08)
+    MAT_ICE_LIGHT = make_material("Ice - bright facets", "A5E9FF", 0.18, 0.05)
+    MAT_ICE_MID = make_material("Ice - cyan facets", "39AEEB", 0.24, 0.08)
+    MAT_ICE_DARK = make_material("Ice - deep blue facets", "1677C3", 0.3, 0.12)
+    MAT_SNOW = make_material("Snow - soft white", "F5FAFF", 0.72)
+    MAT_SNOW_SHADE = make_material("Snow - cool shadow", "D9EDFA", 0.8)
+    MAT_GLOW = make_material("Soft cyan glow", "42DFFF", 0.28, 0.0, 1.8)
 
     # Build the floating platform.
     create_ice_body()
