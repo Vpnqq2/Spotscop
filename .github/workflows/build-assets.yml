@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       image_path:
-        description: "Image path inside the repository, e.g. images/input.png"
+        description: "Image path inside the repository (example: images/input.png)"
         required: true
         default: "images/input.png"
         type: string
@@ -29,15 +29,17 @@ jobs:
   convert:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
 
+      # Do not enable setup-python's pip cache here:
+      # the root repository does not contain requirements.txt or pyproject.toml.
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.10"
-          cache: pip
 
       - name: Validate input image
         env:
@@ -45,21 +47,32 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$IMAGE_PATH" = /* || "$IMAGE_PATH" == *".."* ]]; then
-            echo "Use a relative path inside the repository."
+            echo "Invalid image path. Use a relative path inside the repository."
             exit 1
           fi
           if [[ ! -f "$IMAGE_PATH" ]]; then
             echo "Image not found: $IMAGE_PATH"
+            echo "Upload an image to the repository, for example: images/input.png"
             exit 1
           fi
+          case "${IMAGE_PATH,,}" in
+            *.png|*.jpg|*.jpeg|*.webp) ;;
+            *)
+              echo "Unsupported image format. Use PNG, JPG, JPEG, or WEBP."
+              exit 1
+              ;;
+          esac
 
-      - name: Install build tools
+      - name: Install system build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential ninja-build
 
-      - name: Download TripoSR
-        run: git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git TripoSR
+      - name: Download TripoSR source
+        run: |
+          git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git TripoSR
+          test -f TripoSR/requirements.txt
+          test -f TripoSR/run.py
 
       - name: Install CPU PyTorch
         run: |
@@ -69,22 +82,46 @@ jobs:
       - name: Install TripoSR dependencies
         run: |
           cd TripoSR
+          # The Gradio package is only required for the interactive demo.
           grep -v -E '^[[:space:]]*gradio([<=>~!].*)?$' requirements.txt > requirements-actions.txt
           python -m pip install -r requirements-actions.txt
 
-      - name: Convert image to GLB
+      - name: Verify Python and PyTorch
+        run: |
+          python - <<'PY'
+          import sys
+          import torch
+          print("Python:", sys.version)
+          print("PyTorch:", torch.__version__)
+          print("CUDA available:", torch.cuda.is_available())
+          print("Device: CPU")
+          PY
+
+      - name: Run image to 3D conversion
         env:
           IMAGE_PATH: ${{ inputs.image_path }}
           MC_RESOLUTION: ${{ inputs.mc_resolution }}
           OMP_NUM_THREADS: "4"
           MKL_NUM_THREADS: "4"
           OPENBLAS_NUM_THREADS: "4"
+          PYTHONUNBUFFERED: "1"
         run: |
           set -euo pipefail
-          python convert.py --image "$IMAGE_PATH" --repo-dir TripoSR \
-            --output-dir output --chunk-size 512 --mc-resolution "$MC_RESOLUTION"
+          python convert.py \
+            --image "$IMAGE_PATH" \
+            --repo-dir TripoSR \
+            --output-dir output \
+            --chunk-size 512 \
+            --mc-resolution "$MC_RESOLUTION"
 
-      - name: Upload GLB artifact
+      - name: Check generated GLB
+        if: success()
+        run: |
+          set -euo pipefail
+          test -s output/result.glb
+          ls -lh output/result.glb
+
+      - name: Upload generated GLB
         if: always()
         uses: actions/upload-artifact@v4
         with:
