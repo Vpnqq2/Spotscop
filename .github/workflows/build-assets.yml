@@ -1,15 +1,15 @@
-name: Image to 3D (TripoSR CPU)
+name: Image to 3D (TripoSR)
 
 on:
   workflow_dispatch:
     inputs:
       image_path:
-        description: "Image path inside the repository (example: images/input.png)"
+        description: "Path to the input image inside the repository"
         required: true
         default: "images/input.png"
         type: string
       mc_resolution:
-        description: "Mesh resolution (lower is lighter on CPU)"
+        description: "3D mesh resolution (higher = more detail and more CPU/RAM)"
         required: true
         default: "128"
         type: choice
@@ -18,20 +18,36 @@ on:
           - "128"
           - "160"
 
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "images/**"
+      - "convert.py"
+      - ".github/workflows/image-to-3d.yml"
+
 permissions:
   contents: read
 
 concurrency:
   group: image-to-3d-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  convert:
+  generate:
+    name: Generate GLB with TripoSR (CPU)
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
+    env:
+      IMAGE_PATH: ${{ inputs.image_path || 'images/input.png' }}
+      MC_RESOLUTION: ${{ inputs.mc_resolution || '128' }}
+      PYTHONUNBUFFERED: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
     steps:
-      - name: Checkout project
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -40,70 +56,86 @@ jobs:
           python-version: "3.10"
 
       - name: Validate input image
-        env:
-          IMAGE_PATH: ${{ inputs.image_path }}
+        shell: bash
         run: |
           set -euo pipefail
-          if [[ "$IMAGE_PATH" = /* || "$IMAGE_PATH" == *".."* ]]; then
-            echo "Invalid image path. Use a relative path inside the repository."
-            exit 1
-          fi
+          echo "Input image: $IMAGE_PATH"
+
           if [[ ! -f "$IMAGE_PATH" ]]; then
-            echo "Image not found: $IMAGE_PATH"
-            echo "Upload an image to the repository, for example: images/input.png"
+            echo "::error::Input image was not found: $IMAGE_PATH"
+            echo "Files in images/:"
+            find images -maxdepth 2 -type f -print 2>/dev/null || true
             exit 1
           fi
+
           case "${IMAGE_PATH,,}" in
             *.png|*.jpg|*.jpeg|*.webp) ;;
             *)
-              echo "Unsupported image format. Use PNG, JPG, JPEG, or WEBP."
+              echo "::error::Use a PNG, JPG, JPEG, or WEBP image."
               exit 1
               ;;
           esac
 
       - name: Install system build tools
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build
 
-      - name: Download TripoSR source
+      - name: Clone TripoSR
+        shell: bash
         run: |
+          set -euo pipefail
           git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git TripoSR
           test -f TripoSR/requirements.txt
-          test -f TripoSR/run.py
 
-      - name: Install CPU PyTorch first
+      - name: Install CPU PyTorch
+        shell: bash
         run: |
+          set -euo pipefail
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-          python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA:', torch.cuda.is_available())"
 
-      - name: Install TripoSR dependencies except torchmcubes
+      - name: Install TripoSR dependencies
+        shell: bash
         run: |
+          set -euo pipefail
           cd TripoSR
+
+          # Install the project's dependencies, but build torchmcubes separately
+          # after PyTorch and its build backend are available.
           grep -v -E 'torchmcubes|^[[:space:]]*gradio([<=>~!].*)?$' requirements.txt > requirements-actions.txt
           python -m pip install -r requirements-actions.txt
 
-      - name: Install torchmcubes build backend
+          # rembg uses ONNX Runtime. Install the CPU package explicitly.
+          python -m pip install onnxruntime
+
+      - name: Install torchmcubes
+        shell: bash
         run: |
-          # torchmcubes uses scikit-build-core as its PEP 517 backend.
-          # Install the backend first because the next step disables build isolation.
+          set -euo pipefail
           python -m pip install "scikit-build-core>=0.8" pybind11 cmake ninja
-          python -c "import scikit_build_core; print('scikit-build-core import OK')"
-
-      - name: Build and install torchmcubes against installed PyTorch
-        run: |
           python -m pip install --no-build-isolation "git+https://github.com/tatsy/torchmcubes.git"
-          python -c "import torch; import torchmcubes; print('torchmcubes import OK; PyTorch:', torch.__version__)"
 
-      - name: Run image to 3D conversion
-        env:
-          IMAGE_PATH: ${{ inputs.image_path }}
-          MC_RESOLUTION: ${{ inputs.mc_resolution }}
-          OMP_NUM_THREADS: "4"
-          MKL_NUM_THREADS: "4"
-          OPENBLAS_NUM_THREADS: "4"
-          PYTHONUNBUFFERED: "1"
+      - name: Verify Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import torch
+          import rembg
+          import onnxruntime
+          import torchmcubes
+
+          print("PyTorch:", torch.__version__)
+          print("ONNX Runtime:", onnxruntime.__version__)
+          print("Available ONNX providers:", onnxruntime.get_available_providers())
+          print("TripoSR dependencies imported successfully.")
+          PY
+
+      - name: Generate 3D model
+        shell: bash
         run: |
           set -euo pipefail
           python convert.py \
@@ -114,19 +146,23 @@ jobs:
             --mc-resolution "$MC_RESOLUTION"
 
       - name: Check generated GLB
-        if: success()
+        shell: bash
         run: |
           set -euo pipefail
-          test -s output/result.glb
+          if [[ ! -s output/result.glb ]]; then
+            echo "::error::The expected file output/result.glb was not created."
+            echo "Output files:"
+            find output -maxdepth 4 -type f -printf '%p (%s bytes)\n' 2>/dev/null || true
+            exit 1
+          fi
           ls -lh output/result.glb
 
-      - name: Upload generated GLB
-        if: always()
+      - name: Upload generated 3D model
         uses: actions/upload-artifact@v4
         with:
           name: TripoSR-GLB
           path: |
             output/result.glb
             output/0/
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
