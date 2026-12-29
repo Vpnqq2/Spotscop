@@ -103,12 +103,11 @@ jobs:
           set -euo pipefail
           cd TripoSR
 
-          # Install the project's dependencies, but build torchmcubes separately
-          # after PyTorch and its build backend are available.
+          # Install the project's dependencies, but build torchmcubes separately.
           grep -v -E 'torchmcubes|^[[:space:]]*gradio([<=>~!].*)?$' requirements.txt > requirements-actions.txt
           python -m pip install -r requirements-actions.txt
 
-          # rembg uses ONNX Runtime. Install the CPU package explicitly.
+          # rembg uses ONNX Runtime; install the CPU package explicitly.
           python -m pip install onnxruntime
 
       - name: Install torchmcubes
@@ -118,17 +117,34 @@ jobs:
           python -m pip install "scikit-build-core>=0.8" pybind11 cmake ninja
           python -m pip install --no-build-isolation "git+https://github.com/tatsy/torchmcubes.git"
 
+      - name: Pin NumPy for Trimesh compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The TripoSR environment's Trimesh version calls ndarray.ptp(),
+          # which was removed in NumPy 2. Use the compatible NumPy 1.x release.
+          python -m pip install --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import numpy as np
+          print("NumPy version:", np.__version__)
+          assert np.__version__.startswith("1.26."), "Expected NumPy 1.26.x"
+          PY
+
       - name: Verify Python dependencies
         shell: bash
         run: |
           set -euo pipefail
           python - <<'PY'
+          import numpy
           import torch
           import rembg
           import onnxruntime
           import torchmcubes
+          import trimesh
 
+          print("NumPy:", numpy.__version__)
           print("PyTorch:", torch.__version__)
+          print("Trimesh:", trimesh.__version__)
           print("ONNX Runtime:", onnxruntime.__version__)
           print("Available ONNX providers:", onnxruntime.get_available_providers())
           print("TripoSR dependencies imported successfully.")
