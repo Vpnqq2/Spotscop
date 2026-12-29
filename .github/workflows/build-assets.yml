@@ -1,12 +1,14 @@
+
 name: Split GLB Accessories
 
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
     paths:
-      - "tridify-e25251.glb"
-      - "split_glb_accessories.py"
+      - "**"
       - ".github/workflows/split-glb.yml"
 
 permissions:
@@ -17,28 +19,70 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  split-glb:
-    name: Separate GLB Mesh Parts
+  split-accessories:
+    name: Split 3D Accessories
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Install Blender
         run: |
           sudo apt-get update
           sudo apt-get install -y blender
-          blender --version
 
-      - name: Split disconnected mesh parts
+      - name: Check Input GLB
         run: |
-          blender -b --python-exit-code 1 --python split_glb_accessories.py
+          if [ ! -f "tridify-e25251.glb" ]; then
+            echo "ERROR: tridify-e25251.glb not found!"
+            echo "Repository files:"
+            find . -maxdepth 3 -type f
+            exit 1
+          fi
 
-      - name: Upload separated GLB
+          echo "GLB file found:"
+          ls -lh tridify-e25251.glb
+
+      - name: Install NumPy for Blender
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PYTHON_PATH=$(blender -b --python-expr \
+            "import bpy; print('BLENDER_PYTHON=' + bpy.app.binary_path_python)" \
+            2>&1 | grep '^BLENDER_PYTHON=' | tail -n 1 | cut -d= -f2-)
+
+          if [ -z "$PYTHON_PATH" ] || [ ! -x "$PYTHON_PATH" ]; then
+            echo "Could not locate Blender Python."
+            exit 1
+          fi
+
+          echo "Blender Python: $PYTHON_PATH"
+
+          "$PYTHON_PATH" -m ensurepip --upgrade
+          "$PYTHON_PATH" -m pip install --upgrade pip
+          "$PYTHON_PATH" -m pip install numpy
+
+          "$PYTHON_PATH" -c "import numpy; print('NumPy:', numpy.__version__)"
+
+      - name: Run GLB Splitter
+        run: |
+          blender -b --python-exit-code 1 \
+            --python split_glb_accessories.py
+
+      - name: List Generated Files
+        if: success()
+        run: |
+          echo "Generated GLB files:"
+          find . -type f -name "*.glb" -printf "%p (%s bytes)\n"
+
+      - name: Upload Split GLB Files
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: separated-accessories-glb
-          path: output/accessories_separated.glb
+          name: Split-GLB-Accessories
+          path: |
+            **/*.glb
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
