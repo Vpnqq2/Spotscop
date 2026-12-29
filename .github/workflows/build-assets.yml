@@ -24,59 +24,102 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Download repository
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # 2. Install Blender
       - name: Install Blender
         run: |
           sudo apt-get update
           sudo apt-get install -y blender
 
-      - name: Check Input GLB
+          blender --version
+
+      # 3. Check input files
+      - name: Check Project Files
+        shell: bash
         run: |
+          set -euo pipefail
+
+          echo "Repository files:"
+          find . -maxdepth 3 -type f
+
           if [ ! -f "tridify-e25251.glb" ]; then
-            echo "ERROR: tridify-e25251.glb not found!"
-            echo "Repository files:"
-            find . -maxdepth 3 -type f
+            echo "ERROR: GLB file not found!"
+            exit 1
+          fi
+
+          if [ ! -f "split_glb_accessories.py" ]; then
+            echo "ERROR: Splitter script not found!"
             exit 1
           fi
 
           echo "GLB file found:"
           ls -lh tridify-e25251.glb
 
+      # 4. Install NumPy inside Blender Python
       - name: Install NumPy for Blender
         shell: bash
         run: |
           set -euo pipefail
 
-          PYTHON_PATH=$(blender -b --python-expr \
-            "import bpy; print('BLENDER_PYTHON=' + bpy.app.binary_path_python)" \
-            2>&1 | grep '^BLENDER_PYTHON=' | tail -n 1 | cut -d= -f2-)
+          blender -b --python-expr "
+          import sys
+          import subprocess
 
-          if [ -z "$PYTHON_PATH" ] || [ ! -x "$PYTHON_PATH" ]; then
-            echo "Could not locate Blender Python."
-            exit 1
-          fi
+          print('Blender Python:', sys.executable)
 
-          echo "Blender Python: $PYTHON_PATH"
+          subprocess.check_call([
+              sys.executable,
+              '-m',
+              'ensurepip',
+              '--upgrade'
+          ])
 
-          "$PYTHON_PATH" -m ensurepip --upgrade
-          "$PYTHON_PATH" -m pip install --upgrade pip
-          "$PYTHON_PATH" -m pip install numpy
+          subprocess.check_call([
+              sys.executable,
+              '-m',
+              'pip',
+              'install',
+              'numpy'
+          ])
 
-          "$PYTHON_PATH" -c "import numpy; print('NumPy:', numpy.__version__)"
+          import numpy
+          print('NumPy installed:', numpy.__version__)
+          "
 
-      - name: Run GLB Splitter
+      # 5. Verify GLB importer
+      - name: Check GLB Importer
         run: |
-          blender -b --python-exit-code 1 \
+          blender -b --python-expr "
+          import bpy
+          import numpy
+          print('Blender version:', bpy.app.version_string)
+          print('NumPy version:', numpy.__version__)
+          print('GLB importer check passed')
+          "
+
+      # 6. Run splitter
+      - name: Run GLB Splitter
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          blender -b \
+            --python-exit-code 1 \
             --python split_glb_accessories.py
 
-      - name: List Generated Files
+      # 7. List generated files
+      - name: List Generated GLB Files
         if: success()
         run: |
           echo "Generated GLB files:"
-          find . -type f -name "*.glb" -printf "%p (%s bytes)\n"
 
+          find . -type f -name "*.glb" \
+            -printf "%p (%s bytes)\n"
+
+      # 8. Upload output
       - name: Upload Split GLB Files
         if: success()
         uses: actions/upload-artifact@v4
