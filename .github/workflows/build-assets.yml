@@ -34,8 +34,6 @@ jobs:
       - name: Checkout project
         uses: actions/checkout@v4
 
-      # Do not enable setup-python's pip cache here:
-      # the root repository does not contain requirements.txt or pyproject.toml.
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -66,7 +64,7 @@ jobs:
       - name: Install system build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential ninja-build
+          sudo apt-get install -y build-essential cmake ninja-build
 
       - name: Download TripoSR source
         run: |
@@ -74,28 +72,24 @@ jobs:
           test -f TripoSR/requirements.txt
           test -f TripoSR/run.py
 
-      - name: Install CPU PyTorch
+      - name: Install CPU PyTorch first
         run: |
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA:', torch.cuda.is_available())"
 
-      - name: Install TripoSR dependencies
+      - name: Install TripoSR dependencies except torchmcubes
         run: |
           cd TripoSR
-          # The Gradio package is only required for the interactive demo.
-          grep -v -E '^[[:space:]]*gradio([<=>~!].*)?$' requirements.txt > requirements-actions.txt
+          # torchmcubes needs the already-installed PyTorch during its build.
+          # Remove its Git dependency here and install it separately without build isolation.
+          grep -v -E 'torchmcubes|^[[:space:]]*gradio([<=>~!].*)?$' requirements.txt > requirements-actions.txt
           python -m pip install -r requirements-actions.txt
 
-      - name: Verify Python and PyTorch
+      - name: Build and install torchmcubes against installed PyTorch
         run: |
-          python - <<'PY'
-          import sys
-          import torch
-          print("Python:", sys.version)
-          print("PyTorch:", torch.__version__)
-          print("CUDA available:", torch.cuda.is_available())
-          print("Device: CPU")
-          PY
+          python -m pip install --no-build-isolation "git+https://github.com/tatsy/torchmcubes.git"
+          python -c "import torch; import torchmcubes; print('torchmcubes import OK; PyTorch:', torch.__version__)"
 
       - name: Run image to 3D conversion
         env:
