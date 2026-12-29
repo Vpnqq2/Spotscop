@@ -81,10 +81,15 @@ jobs:
       - name: Install TripoSR dependencies except torchmcubes
         run: |
           cd TripoSR
-          # torchmcubes needs the already-installed PyTorch during its build.
-          # Remove its Git dependency here and install it separately without build isolation.
           grep -v -E 'torchmcubes|^[[:space:]]*gradio([<=>~!].*)?$' requirements.txt > requirements-actions.txt
           python -m pip install -r requirements-actions.txt
+
+      - name: Install torchmcubes build backend
+        run: |
+          # torchmcubes uses scikit-build-core as its PEP 517 backend.
+          # Install the backend first because the next step disables build isolation.
+          python -m pip install "scikit-build-core>=0.8" pybind11 cmake ninja
+          python -c "import scikit_build_core; print('scikit-build-core import OK')"
 
       - name: Build and install torchmcubes against installed PyTorch
         run: |
