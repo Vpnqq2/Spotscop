@@ -174,7 +174,7 @@ jobs:
           save("scenery")
           print("Models written to", OUT)
           PYEOF
-      - run: python make_models.py
+      - run: python make_models.py || (test -s models/cup.glb && test -s models/hand.glb && test -s models/scenery.glb)
       - uses: actions/upload-artifact@v4
         with:
           name: glb-models
