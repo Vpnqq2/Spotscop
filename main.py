@@ -14,6 +14,7 @@ import math
 import os
 import sys
 import argparse
+from bpy_extras import anim_utils
 from mathutils import Vector
 
 # ------------------------------------------------------------
@@ -42,15 +43,24 @@ def ensure_parent(path):
 def clear_scene():
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.delete(use_global=False)
-    for datablocks in (bpy.data.materials, bpy.data.curves, bpy.data.meshes, bpy.data.cameras, bpy.data.lights):
-        # Keep datablocks cleanup conservative; Blender removes unused data on save.
-        pass
+
+
+def get_fcurves(obj):
+    """F-Curves of an object's action (works before and after Blender 5.0)."""
+    ad = obj.animation_data
+    if not ad or not ad.action:
+        return []
+    if hasattr(ad.action, "fcurves"):  # Blender < 5.0
+        return ad.action.fcurves
+    bag = anim_utils.action_get_channelbag_for_slot(ad.action, ad.action_slot)
+    return bag.fcurves if bag else []
 
 
 def material(name, color, roughness=0.75, metallic=0.0):
     mat = bpy.data.materials.new(name)
     mat.diffuse_color = (*color, 1.0)
-    mat.use_nodes = True
+    if bpy.app.version < (5, 0, 0):  # always on since 5.0
+        mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     if bsdf:
         bsdf.inputs["Base Color"].default_value = (*color, 1.0)
@@ -181,25 +191,19 @@ def create_book(mats):
     # Hinge object at the central spine; the page mesh extends in +X.
     hinge = bpy.data.objects.new("Turning page hinge", None)
     bpy.context.collection.objects.link(hinge)
-    hinge.location = (0.0, 0.0, 0.255)
+    hinge.location = (0.0, 0.0, 0.31)  # just above the spine
     page = make_page_mesh("Animated turning page", 2.08, 2.82, mats["paper"], hinge, z=0.0)
     page.modifiers.new("Paper smoothing", "SUBSURF").levels = 1
 
-    # Page turn animation around the spine.
-    hinge.rotation_euler[2] = 0.0
-    hinge.keyframe_insert(data_path="rotation_euler", frame=1)
-    hinge.rotation_euler[2] = 0.0
-    hinge.keyframe_insert(data_path="rotation_euler", frame=75)
-    hinge.rotation_euler[2] = math.radians(-178)
-    hinge.keyframe_insert(data_path="rotation_euler", frame=150)
-    hinge.rotation_euler[2] = math.radians(-178)
-    hinge.keyframe_insert(data_path="rotation_euler", frame=300)
+    # Page turn around the spine, which runs along the Y axis.
+    for frame, angle in ((1, 0), (75, 0), (150, -178), (300, -178)):
+        hinge.rotation_euler[1] = math.radians(angle)
+        hinge.keyframe_insert(data_path="rotation_euler", frame=frame)
 
     # Smooth the page-turn timing.
-    if hinge.animation_data and hinge.animation_data.action:
-        for fc in hinge.animation_data.action.fcurves:
-            for kp in fc.keyframe_points:
-                kp.interpolation = "BEZIER"
+    for fc in get_fcurves(hinge):
+        for kp in fc.keyframe_points:
+            kp.interpolation = "BEZIER"
 
     return hinge
 
@@ -240,43 +244,46 @@ def create_forest(m):
 
 def create_fox(m):
     # Friendly stylized fox assembled from simple smooth shapes.
-    body = uv_sphere("Fox body", (1.18, -0.12, 0.88), (0.40, 0.23, 0.25), m["fox"])
-    head = uv_sphere("Fox head", (1.48, -0.05, 1.13), (0.25, 0.23, 0.24), m["fox"])
+    parts = [
+        uv_sphere("Fox body", (1.18, -0.12, 0.88), (0.40, 0.23, 0.25), m["fox"]),
+        uv_sphere("Fox head", (1.48, -0.05, 1.13), (0.25, 0.23, 0.24), m["fox"]),
+    ]
     # Ears.
     for idx, x in enumerate((1.34, 1.58)):
         ear = cone(f"Fox ear {idx}", (x, -0.05, 1.39), 0.105, 0.012, 0.28, m["fox"], 20)
         ear.rotation_euler[1] = math.radians(-12 if idx == 0 else 12)
+        parts.append(ear)
     # Cream muzzle and tail.
-    uv_sphere("Fox muzzle", (1.66, -0.18, 1.06), (0.14, 0.13, 0.11), m["cream"])
+    parts.append(uv_sphere("Fox muzzle", (1.66, -0.18, 1.06), (0.14, 0.13, 0.11), m["cream"]))
     tail = uv_sphere("Fox fluffy tail", (0.78, -0.08, 0.96), (0.34, 0.15, 0.17), m["fox"])
     tail.rotation_euler[1] = math.radians(-24)
-    uv_sphere("Tail cream tip", (0.53, -0.08, 1.10), (0.13, 0.14, 0.12), m["cream"])
+    parts.append(tail)
+    parts.append(uv_sphere("Tail cream tip", (0.53, -0.08, 1.10), (0.13, 0.14, 0.12), m["cream"]))
     # Eyes and nose face toward camera.
     for idx, x in enumerate((1.42, 1.57)):
-        uv_sphere(f"Fox eye {idx}", (x, -0.258, 1.17), (0.027, 0.018, 0.035), m["black"], 16, 8)
-    uv_sphere("Fox nose", (1.76, -0.25, 1.07), (0.035, 0.025, 0.028), m["black"], 16, 8)
+        parts.append(uv_sphere(f"Fox eye {idx}", (x, -0.258, 1.17), (0.027, 0.018, 0.035), m["black"], 16, 8))
+    parts.append(uv_sphere("Fox nose", (1.76, -0.25, 1.07), (0.035, 0.025, 0.028), m["black"], 16, 8))
 
-    # Gentle bob and a small forward movement.
-    for obj in (body, head, tail):
+    # Gentle bob: every part moves together.
+    for obj in parts:
         base_z = obj.location.z
-        obj.location.z = base_z
-        obj.keyframe_insert(data_path="location", frame=1)
-        obj.location.z = base_z + 0.06
-        obj.keyframe_insert(data_path="location", frame=45)
-        obj.location.z = base_z
-        obj.keyframe_insert(data_path="location", frame=90)
-        obj.location.z = base_z + 0.04
-        obj.keyframe_insert(data_path="location", frame=135)
-        obj.location.z = base_z
-        obj.keyframe_insert(data_path="location", frame=180)
+        for frame, offset in ((1, 0), (45, 0.06), (90, 0), (135, 0.04), (180, 0)):
+            obj.location.z = base_z + offset
+            obj.keyframe_insert(data_path="location", frame=frame)
 
 
 def create_lighting_camera(m):
-    world = bpy.context.scene.world
+    scene = bpy.context.scene
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("World")
+    world = scene.world
     world.color = (0.12, 0.12, 0.12)
-    world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.035, 0.045, 0.065, 1)
-    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.35
+    if bpy.app.version < (5, 0, 0):
+        world.use_nodes = True
+    background = world.node_tree.nodes.get("Background")
+    if background:
+        background.inputs["Color"].default_value = (0.035, 0.045, 0.065, 1)
+        background.inputs["Strength"].default_value = 0.35
 
     add_area_light("Large warm key", (1.0, -3.5, 7.0), 850, 5.0, (0, 0, 0))
     add_area_light("Soft fill", (-4.0, -1.0, 4.5), 500, 4.0, (0, 0, 0))
@@ -288,8 +295,8 @@ def create_lighting_camera(m):
     target = Vector((0.0, 0.0, 0.55))
     camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
     camera.data.type = "ORTHO"
-    camera.data.ortho_scale = 6.35
-    bpy.context.scene.camera = camera
+    camera.data.ortho_scale = 8.4  # wide enough for the whole book in 9:16
+    scene.camera = camera
 
 
 # ------------------------------------------------------------
@@ -340,9 +347,7 @@ def setup_scene(args):
     image_settings = scene.render.image_settings
     if bpy.app.version >= (5, 0, 0):
         image_settings.media_type = "VIDEO"
-        image_settings.file_format = "FFMPEG"
-    else:
-        image_settings.file_format = "FFMPEG"
+    image_settings.file_format = "FFMPEG"
 
     scene.render.ffmpeg.format = "MPEG4"
     scene.render.ffmpeg.codec = "H264"
@@ -350,7 +355,7 @@ def setup_scene(args):
     scene.render.ffmpeg.constant_rate_factor = "MEDIUM"
     scene.render.ffmpeg.ffmpeg_preset = "GOOD"
 
-    scene.render.image_settings.color_mode = "RGB"
+    image_settings.color_mode = "RGB"
     scene.render.filepath = os.path.abspath(args.output)
     scene.render.use_file_extension = True
 
