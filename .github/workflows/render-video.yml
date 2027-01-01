@@ -38,7 +38,8 @@ jobs:
       - name: Install Blender and FFmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender ffmpeg
+          sudo apt-get install -y blender ffmpeg xvfb xauth \
+            libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri
           blender --version
           ffmpeg -version | head -n 2
 
@@ -55,9 +56,10 @@ jobs:
       - name: Render video
         env:
           RENDER_SCALE: ${{ steps.config.outputs.scale }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           mkdir -p output
-          blender --background --python main.py -- --output output/storybook.mp4
+          xvfb-run -a blender --background --python-exit-code 1 --python main.py -- --output output/storybook.mp4
 
       - name: Upload video and Blender project
         uses: actions/upload-artifact@v4
