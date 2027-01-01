@@ -1,0 +1,1 @@
+# Blender ships with its own Python environment. No pip packages required for v0.1.\n
