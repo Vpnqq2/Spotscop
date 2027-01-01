@@ -1,0 +1,7 @@
+{
+  "project": "StoryBook Studio Prototype",
+  "format": {"width": 1080, "height": 1920, "fps": 30},
+  "duration_seconds": 10,
+  "style": "3D pop-up storybook",
+  "prototype_scene": "enchanted forest with a procedural fox"
+}
