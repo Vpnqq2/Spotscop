@@ -1,0 +1,70 @@
+name: StoryBook Studio - Render Prototype
+
+on:
+  workflow_dispatch:
+    inputs:
+      quality:
+        description: Render quality
+        required: true
+        type: choice
+        default: preview
+        options:
+          - preview
+          - final
+  push:
+    branches: [main, master]
+    paths:
+      - "main.py"
+      - "engine/**"
+      - "projects/**"
+      - ".github/workflows/render-video.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storybook-render-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  render:
+    name: Render 3D Storybook
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Blender and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender ffmpeg
+          blender --version
+          ffmpeg -version | head -n 2
+
+      - name: Configure quality
+        id: config
+        shell: bash
+        run: |
+          if [ "${{ inputs.quality || 'preview' }}" = "final" ]; then
+            echo "scale=100" >> "$GITHUB_OUTPUT"
+          else
+            echo "scale=50" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Render video
+        env:
+          RENDER_SCALE: ${{ steps.config.outputs.scale }}
+        run: |
+          mkdir -p output
+          blender --background --python main.py -- --output output/storybook.mp4
+
+      - name: Upload video and Blender project
+        uses: actions/upload-artifact@v4
+        with:
+          name: storybook-studio-prototype
+          path: |
+            output/storybook.mp4
+            output/storybook.blend
+          if-no-files-found: error
+          retention-days: 14
